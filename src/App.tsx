@@ -1,0 +1,373 @@
+import { useMemo, useState } from 'react'
+
+const projectLogo = new URL('./images/logo.png', import.meta.url).href
+
+type DocumentKind = 'invoice' | 'receipt'
+type Template = 'Modern Minimalist' | 'Corporate' | 'Restaurant & Retail' | 'Classic Business' | 'Compact Thermal'
+type Item = { description: string; quantity: number; price: number; discount: number; tax: number }
+type Profile = {
+  businessName: string; address: string; phone: string; email: string; website: string
+  taxId: string; registration: string; social: string; logo: string
+}
+type DocumentData = Profile & {
+  kind: DocumentKind; number: string; issueDate: string; dueDate: string; currency: string
+  status: string; customerName: string; customerAddress: string; customerPhone: string
+  customerEmail: string; customerTaxId: string; items: Item[]; extraDiscount: number
+  shipping: number; service: number; paid: number; paymentMethod: string; bank: string
+  mobileMoney: string; reference: string; instructions: string; notes: string
+  receiptType: string; transactionTime: string; thankYou: string; returnPolicy: string
+  template: Template; paper: string
+}
+
+const currencies = [
+  ['USD', 'US Dollar'], ['GHS', 'Ghanaian Cedi'], ['GBP', 'British Pound'], ['EUR', 'Euro'],
+  ['NGN', 'Nigerian Naira'], ['ZAR', 'South African Rand'], ['KES', 'Kenyan Shilling'],
+  ['CAD', 'Canadian Dollar'], ['AUD', 'Australian Dollar'], ['JPY', 'Japanese Yen'],
+  ['INR', 'Indian Rupee'], ['CNY', 'Chinese Yuan'], ['CHF', 'Swiss Franc'], ['AED', 'UAE Dirham'],
+  ['NZD', 'New Zealand Dollar'], ['BRL', 'Brazilian Real'], ['MXN', 'Mexican Peso'],
+  ['SGD', 'Singapore Dollar'], ['XOF', 'West African CFA Franc'], ['XAF', 'Central African CFA Franc'],
+  ['UGX', 'Ugandan Shilling'], ['TZS', 'Tanzanian Shilling'], ['RWF', 'Rwandan Franc'],
+  ['EGP', 'Egyptian Pound'], ['SAR', 'Saudi Riyal'], ['SEK', 'Swedish Krona'],
+  ['NOK', 'Norwegian Krone'], ['DKK', 'Danish Krone'], ['PLN', 'Polish Zloty'],
+  ['THB', 'Thai Baht'], ['PHP', 'Philippine Peso'], ['IDR', 'Indonesian Rupiah'],
+  ['KRW', 'South Korean Won'], ['TRY', 'Turkish Lira'], ['MAD', 'Moroccan Dirham'],
+  ['ETB', 'Ethiopian Birr'], ['ZMW', 'Zambian Kwacha'], ['BWP', 'Botswana Pula'],
+  ['MUR', 'Mauritian Rupee'], ['PKR', 'Pakistani Rupee'], ['BDT', 'Bangladeshi Taka'],
+] as const
+const templates: Template[] = ['Modern Minimalist', 'Corporate', 'Restaurant & Retail', 'Classic Business', 'Compact Thermal']
+const localDate = (date: Date) => {
+  const offset = date.getTimezoneOffset() * 60000
+  return new Date(date.getTime() - offset).toISOString().slice(0, 10)
+}
+const today = localDate(new Date())
+const makeNumber = (kind: DocumentKind) => `${kind === 'invoice' ? 'INV' : 'REC'}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
+const emptyProfile: Profile = { businessName: '', address: '', phone: '', email: '', website: '', taxId: '', registration: '', social: '', logo: '' }
+const newData = (kind: DocumentKind, profile: Profile): DocumentData => ({
+  ...profile, kind, number: makeNumber(kind), issueDate: today, dueDate: today, currency: 'USD',
+  status: 'Draft', customerName: '', customerAddress: '', customerPhone: '', customerEmail: '',
+  customerTaxId: '', items: [{ description: '', quantity: 1, price: 0, discount: 0, tax: 0 }],
+  extraDiscount: 0, shipping: 0, service: 0, paid: 0, paymentMethod: '',
+  bank: '', mobileMoney: '', reference: '', instructions: '', notes: '', receiptType: 'Sales Receipt',
+  transactionTime: new Date().toTimeString().slice(0, 5), thankYou: '',
+  returnPolicy: '', template: 'Modern Minimalist', paper: 'A4',
+})
+const money = (value: number, currency: string) => {
+  try { return new Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: new Intl.NumberFormat(undefined, { style: 'currency', currency }).resolvedOptions().maximumFractionDigits }).format(value) }
+  catch { return `${currency} ${value.toFixed(2)}` }
+}
+const numberInput = (value: number) => Number.isFinite(value) && value >= 0 ? value : 0
+
+function App() {
+  const [data, setData] = useState<DocumentData | null>(null)
+  const [profile, setProfile] = useState<Profile>(() => {
+    try { return { ...emptyProfile, ...JSON.parse(localStorage.getItem('ledgerly-business-profile') || '{}') } }
+    catch { return emptyProfile }
+  })
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const totals = useMemo(() => {
+    const items = data?.items ?? []
+    const subtotal = items.reduce((sum, item) => sum + numberInput(item.quantity) * numberInput(item.price), 0)
+    const itemDiscount = items.reduce((sum, item) => sum + Math.min(numberInput(item.discount), numberInput(item.quantity) * numberInput(item.price)), 0)
+    const discount = Math.min(numberInput(data?.extraDiscount ?? 0), Math.max(0, subtotal - itemDiscount))
+    const taxableFraction = subtotal > itemDiscount ? (subtotal - itemDiscount - discount) / (subtotal - itemDiscount) : 0
+    const tax = items.reduce((sum, item) => {
+      const base = Math.max(0, numberInput(item.quantity) * numberInput(item.price) - numberInput(item.discount))
+      return sum + base * taxableFraction * numberInput(item.tax) / 100
+    }, 0)
+    const total = Math.max(0, subtotal - itemDiscount - discount + tax + numberInput(data?.shipping ?? 0) + numberInput(data?.service ?? 0))
+    return { subtotal, itemDiscount, discount, tax, total, balance: total - numberInput(data?.paid ?? 0) }
+  }, [data])
+
+  const update = (key: keyof DocumentData, value: string | number) => setData(current => current ? { ...current, [key]: value } : current)
+  const updateItem = (index: number, key: keyof Item, value: string | number) => setData(current => current ? {
+    ...current, items: current.items.map((item, itemIndex) => {
+      if (itemIndex !== index) return item
+      const updated = { ...item, [key]: value }
+      if (key === 'quantity' || key === 'price' || key === 'discount') {
+        updated.discount = Math.min(numberInput(updated.discount), numberInput(updated.quantity) * numberInput(updated.price))
+      }
+      return updated
+    }),
+  } : current)
+  const start = (kind: DocumentKind) => {
+    setData(newData(kind, profile))
+    setNotice('')
+  }
+  const backHome = () => {
+    if (data && !window.confirm('Leave this document? Unsaved document details will be lost.')) return
+    setData(null)
+    setNotice('')
+  }
+  const saveProfile = () => {
+    if (!data) return
+    const next = { businessName: data.businessName, address: data.address, phone: data.phone, email: data.email, website: data.website, taxId: data.taxId, registration: data.registration, social: data.social, logo: data.logo }
+    try {
+      localStorage.setItem('ledgerly-business-profile', JSON.stringify(next))
+      setProfile(next)
+      setNotice('Business profile saved on this device.')
+    } catch (error) {
+      console.error('Business profile could not be saved', error)
+      setNotice('Could not save your business profile. Check available browser storage and try again.')
+    }
+  }
+  const clear = () => {
+    if (window.confirm('Clear this document? Any information not saved in your business profile will be lost.')) {
+      setData(null); setNotice('')
+    }
+  }
+  const shareText = () => `${data?.kind === 'invoice' ? 'Invoice' : data?.receiptType}: ${data?.number} — ${money(totals.total, data?.currency || 'USD')}${data?.customerName ? ` for ${data.customerName}` : ''}.`
+  const shareWhatsApp = () => window.open(`https://wa.me/?text=${encodeURIComponent(shareText())}`, '_blank', 'noopener,noreferrer')
+  const emailDocument = () => {
+    if (!data?.customerEmail) { setNotice('Add a customer email address before preparing an email.'); return }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.customerEmail)) { setNotice('Enter a valid customer email address before preparing an email.'); return }
+    const subject = `${data.kind === 'invoice' ? 'Invoice' : data.receiptType} ${data.number}`
+    const body = `${shareText()}\n\n${data.notes ? `${data.notes}\n\n` : ''}Please find your ${data.kind} attached. Download the PDF first, then attach it to this email.`
+    window.location.href = `mailto:${encodeURIComponent(data.customerEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+    setNotice('Your email app is opening. Attach the downloaded PDF to send the document.')
+  }
+  const printDocument = () => {
+    if (!data) return
+    const validationMessage = validateDocument(data)
+    if (validationMessage) { setNotice(validationMessage); return }
+    const sizes: Record<string, string> = { A4: 'A4 portrait', A5: 'A5 portrait', '80mm thermal': '80mm auto', '58mm thermal': '58mm auto' }
+    const margins: Record<string, string> = { A4: '8mm', A5: '6mm', '80mm thermal': '4mm', '58mm thermal': '3mm' }
+    const style = document.createElement('style')
+    style.id = 'document-print-settings'
+    style.textContent = `@page { size: ${sizes[data.paper]}; margin: ${margins[data.paper]}; }`
+    document.getElementById('document-print-settings')?.remove()
+    document.head.appendChild(style)
+    window.addEventListener('afterprint', () => style.remove(), { once: true })
+    window.print()
+  }
+  const downloadPdf = async () => {
+    const element = document.getElementById('document-preview')
+    if (!element || !data) return
+    const validationMessage = validateDocument(data)
+    if (validationMessage) { setNotice(validationMessage); return }
+    setBusy(true); setNotice('')
+    try {
+      const { default: html2pdf } = await import('html2pdf.js')
+      await html2pdf().set({
+        margin: data.paper.includes('thermal') ? [5, 5, 5, 5] : [8, 8, 8, 8],
+        filename: `${data.number}.pdf`,
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+        jsPDF: { unit: 'mm', format: data.paper === 'A5' ? 'a5' : data.paper === '80mm thermal' ? [80, 297] : data.paper === '58mm thermal' ? [58, 297] : 'a4', orientation: 'portrait' },
+      }).from(element).save()
+    } catch (error) {
+      console.error('PDF generation failed', error)
+      setNotice('PDF could not be generated. Try printing the document instead.')
+    } finally { setBusy(false) }
+  }
+
+  if (!data) return <Home onStart={start} />
+  const balanceLabel = totals.balance >= 0 ? 'Balance due' : 'Change due'
+  const paidStatus = totals.total > 0 && totals.balance <= 0 ? 'Paid' : numberInput(data.paid) > 0 ? 'Partially Paid' : 'Unpaid'
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <button className="brand brand-button" onClick={backHome} aria-label="Return to DocGen home"><img className="brand-logo" src={projectLogo} alt="" /></button>
+        <div className="topbar-right">
+          <span className="local-badge"><span /> Saved locally, no account</span>
+          <button className="button button-quiet" onClick={clear}>Clear document</button>
+        </div>
+      </header>
+      <main className="workspace">
+        <section className="editor">
+          <div className="editor-heading">
+            <button className="back-link" onClick={backHome}>← All documents</button>
+            <div className="heading-row"><div><p className="eyebrow">DOCUMENT STUDIO</p><h1>Create your {data.kind}</h1></div><span className="step-pill">01 <span>/</span> 02</span></div>
+            <p className="muted">Add your details. Your document updates as you type.</p>
+          </div>
+          {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Dismiss">×</button></div>}
+          <div className="form-scroll">
+            <FormSection title="Your business" hint="Your details appear on the document">
+              <div className="field-grid">
+                <Field label="Business name" value={data.businessName} onChange={v => update('businessName', v)} placeholder="e.g. Northstar Studio" />
+                <Field label="Phone" value={data.phone} onChange={v => update('phone', v)} placeholder="+1 (555) 000-0000" />
+                <Field label="Business email" value={data.email} onChange={v => update('email', v)} placeholder="hello@business.com" type="email" />
+                <Field label="Website" value={data.website} onChange={v => update('website', v)} placeholder="www.business.com" optional />
+                <Field label="Address" value={data.address} onChange={v => update('address', v)} placeholder="Street, city, country" wide />
+                <Field label="Tax ID" value={data.taxId} onChange={v => update('taxId', v)} placeholder="Tax identification number" optional />
+                <Field label="Registration no." value={data.registration} onChange={v => update('registration', v)} placeholder="Business registration" optional />
+                <Field label="Social / other contact" value={data.social} onChange={v => update('social', v)} placeholder="@handle or other contact" optional wide />
+              </div>
+              <label className="upload-field"><span className="upload-icon">↑</span><span><b>{data.logo ? 'Change logo' : 'Add a business logo'}</b><small>PNG, JPG, SVG · up to 2 MB</small></span><input type="file" accept="image/png,image/jpeg,image/svg+xml" onChange={e => {
+                const file = e.target.files?.[0]
+                if (!file) return
+                if (file.size > 2 * 1024 * 1024) { setNotice('Logo must be 2 MB or smaller.'); return }
+                if (!['image/png', 'image/jpeg', 'image/svg+xml'].includes(file.type)) { setNotice('Choose a PNG, JPG, or SVG image for your logo.'); return }
+                const reader = new FileReader()
+                reader.onload = () => update('logo', String(reader.result))
+                reader.onerror = () => setNotice('Could not read the logo file. Please try another image.')
+                reader.readAsDataURL(file)
+              }} /></label>
+              {data.logo && <button className="text-button remove-logo" onClick={() => update('logo', '')}>Remove logo</button>}
+              <button className="text-button save-profile" onClick={saveProfile}>Save business details on this device ↗</button>
+            </FormSection>
+
+            <FormSection title={data.kind === 'invoice' ? 'Invoice details' : 'Receipt details'}>
+              <div className="field-grid">
+                <Field label={data.kind === 'invoice' ? 'Invoice number' : 'Receipt number'} value={data.number} onChange={v => update('number', v)} />
+                {data.kind === 'invoice' ? <SelectField label="Status" value={data.status} options={['Draft', 'Sent', 'Partially Paid', 'Paid']} onChange={v => update('status', v)} /> :
+                  <SelectField label="Receipt type" value={data.receiptType} options={['Sales Receipt', 'Payment Receipt', 'Refund Receipt']} onChange={v => update('receiptType', v)} />}
+                <Field label={data.kind === 'invoice' ? 'Issue date' : 'Transaction date'} value={data.issueDate} type="date" onChange={v => update('issueDate', v)} />
+                {data.kind === 'invoice' ? <Field label="Due date" value={data.dueDate} type="date" onChange={v => update('dueDate', v)} /> : <Field label="Transaction time" value={data.transactionTime} type="time" onChange={v => update('transactionTime', v)} />}
+                <SelectField label="Currency" value={data.currency} options={currencies.map(([code, name]) => ({ value: code, label: `${code} — ${name}` }))} onChange={v => update('currency', v)} wide />
+                <Field label="Payment reference" value={data.reference} onChange={v => update('reference', v)} placeholder="Transaction ID or reference" optional wide />
+              </div>
+            </FormSection>
+
+            <FormSection title="Customer" hint={data.kind === 'receipt' ? 'Optional for receipts' : undefined}>
+              <div className="field-grid">
+                <Field label="Customer / company name" value={data.customerName} onChange={v => update('customerName', v)} placeholder="Customer name" wide />
+                <Field label="Email" value={data.customerEmail} onChange={v => update('customerEmail', v)} placeholder="customer@email.com" type="email" />
+                <Field label="Phone" value={data.customerPhone} onChange={v => update('customerPhone', v)} placeholder="Phone number" />
+                <Field label="Address" value={data.customerAddress} onChange={v => update('customerAddress', v)} placeholder="Customer address" wide optional />
+                <Field label="Customer tax ID" value={data.customerTaxId} onChange={v => update('customerTaxId', v)} placeholder="Tax identification number" optional wide />
+              </div>
+            </FormSection>
+
+            <FormSection title="Items & services" hint="Add each product or service">
+              <div className="items-editor">
+                {data.items.map((item, index) => <div className="item-edit-card" key={index}>
+                  <div className="item-edit-head"><span>ITEM {String(index + 1).padStart(2, '0')}</span>{data.items.length > 1 && <button className="icon-button" onClick={() => setData(current => current ? { ...current, items: current.items.filter((_, i) => i !== index) } : current)} aria-label={`Remove item ${index + 1}`}>×</button>}</div>
+                  <label className="field field-wide"><span>Description</span><input value={item.description} onChange={e => updateItem(index, 'description', e.target.value)} placeholder="Product or service name" /></label>
+                  <div className="field-grid item-fields">
+                    <Field label="Quantity" type="number" min="0" value={item.quantity} onChange={v => updateItem(index, 'quantity', numberInput(Number(v)))} />
+                    <Field label="Unit price" type="number" min="0" step="any" value={item.price} onChange={v => updateItem(index, 'price', numberInput(Number(v)))} />
+                    <Field label="Discount" type="number" min="0" step="any" value={item.discount} onChange={v => updateItem(index, 'discount', numberInput(Number(v)))} optional />
+                    <Field label="Tax %" type="number" min="0" step="any" value={item.tax} onChange={v => updateItem(index, 'tax', numberInput(Number(v)))} optional />
+                  </div>
+                  <div className="item-line-total">Line total <strong>{money(Math.max(0, item.quantity * item.price - item.discount) * (1 + item.tax / 100), data.currency)}</strong></div>
+                </div>)}
+              </div>
+              <button className="add-item" onClick={() => setData(current => current ? { ...current, items: [...current.items, { description: '', quantity: 1, price: 0, discount: 0, tax: 0 }] } : current)}>＋ Add another item</button>
+            </FormSection>
+
+            <FormSection title="Payment & totals">
+              <div className="field-grid">
+                {data.kind === 'invoice' ? <Field label="Accepted payment methods" value={data.paymentMethod} onChange={v => update('paymentMethod', v)} placeholder="Cash, card, bank transfer..." optional /> :
+                  <SelectField label="Payment method" value={data.paymentMethod} options={['', 'Cash', 'Mobile Money', 'Card', 'Bank Transfer', 'Other']} onChange={v => update('paymentMethod', v)} />}
+                <Field label={data.kind === 'receipt' ? data.receiptType === 'Refund Receipt' ? 'Amount refunded' : 'Amount received' : 'Amount paid'} type="number" min="0" step="any" value={data.paid} onChange={v => update('paid', numberInput(Number(v)))} />
+                <Field label="Additional discount (pre-tax)" type="number" min="0" step="any" value={data.extraDiscount} onChange={v => update('extraDiscount', numberInput(Number(v)))} optional />
+                <Field label="Shipping / delivery" type="number" min="0" step="any" value={data.shipping} onChange={v => update('shipping', numberInput(Number(v)))} optional />
+                <Field label="Service charge" type="number" min="0" step="any" value={data.service} onChange={v => update('service', numberInput(Number(v)))} optional />
+                <Field label="Bank details" value={data.bank} onChange={v => update('bank', v)} placeholder="Account name, number, bank" optional />
+                <Field label="Mobile Money details" value={data.mobileMoney} onChange={v => update('mobileMoney', v)} placeholder="Provider and payment number" optional />
+                <Field label="Payment instructions" value={data.instructions} onChange={v => update('instructions', v)} placeholder="How to complete payment" optional wide />
+              </div>
+              <div className="totals-mini"><span>Subtotal</span><b>{money(totals.subtotal, data.currency)}</b><span>Discounts</span><b>−{money(totals.itemDiscount + totals.discount, data.currency)}</b><span>Tax</span><b>{money(totals.tax, data.currency)}</b><strong>Total</strong><strong>{money(totals.total, data.currency)}</strong><strong>{data.kind === 'receipt' ? 'Payment status' : 'Balance due'}</strong><strong>{data.kind === 'receipt' ? paidStatus : money(Math.max(0, totals.balance), data.currency)}</strong></div>
+            </FormSection>
+
+            <FormSection title={data.kind === 'invoice' ? 'Notes & terms' : 'Message & policy'}>
+              {data.kind === 'receipt' && <><Field label="Thank-you message" value={data.thankYou} onChange={v => update('thankYou', v)} optional wide /><div className="spacer" /><Field label="Return policy" value={data.returnPolicy} onChange={v => update('returnPolicy', v)} optional wide /></>}
+              <div className="spacer" /><Field label={data.kind === 'invoice' ? 'Notes / terms and conditions' : 'Additional notes'} value={data.notes} onChange={v => update('notes', v)} placeholder="Add any helpful details..." optional wide />
+            </FormSection>
+
+            <FormSection title="Choose a template">
+              <div className="template-picker">{templates.map((template, i) => <button key={template} className={`template-option ${data.template === template ? 'selected' : ''}`} onClick={() => update('template', template)}><span className={`template-swatch swatch-${i}`}><i /><i /><i /></span><span>{template}</span>{data.template === template && <b>✓</b>}</button>)}</div>
+              <SelectField label="Print size" value={data.paper} options={['A4', 'A5', '80mm thermal', '58mm thermal']} onChange={v => update('paper', v)} />
+            </FormSection>
+            <div className="mobile-actions"><button className="button button-primary" onClick={downloadPdf} disabled={busy}>{busy ? 'Preparing PDF…' : 'Download PDF'}</button><button className="button button-secondary" onClick={printDocument}>Print</button></div>
+          </div>
+        </section>
+
+        <section className="preview-area">
+          <div className="preview-toolbar"><div><p className="eyebrow">LIVE PREVIEW</p><span>Changes appear instantly</span></div><div className="preview-actions"><button className="button button-secondary" onClick={printDocument}>⎙ <span>Print</span></button><button className="button button-primary" onClick={downloadPdf} disabled={busy}>{busy ? 'Preparing…' : <>↓ <span>Download PDF</span></>}</button><button className="icon-button more-button" title="More sharing options" onClick={() => document.getElementById('share-menu')?.classList.toggle('open')}>···</button><div className="share-menu" id="share-menu"><button onClick={shareWhatsApp}>Share via WhatsApp</button><button onClick={emailDocument}>Prepare email</button><button disabled title="Secure publishing requires a backend service">Create secure document link <small>Backend required</small></button></div></div></div>
+          <div className="preview-canvas">
+            <article id="document-preview" className={`document-preview template-${data.template.toLowerCase().replace(/[^a-z]+/g, '-')}${data.paper.includes('thermal') ? ' thermal-preview' : ''}`}>
+              <div className="doc-topline" />
+              <div className="doc-header">
+                {(data.businessName || data.logo || data.address || data.phone || data.email || data.website || data.taxId || data.registration || data.social) && <div className="doc-company">
+                  {data.logo && <img className="doc-logo" src={data.logo} alt="Business logo" />}
+                  <div>
+                    {data.businessName && <h2>{data.businessName}</h2>}
+                    {data.address && <p>{data.address}</p>}
+                    {[data.phone, data.email, data.website].filter(Boolean).length > 0 && <p>{[data.phone, data.email, data.website].filter(Boolean).join(' · ')}</p>}
+                    {data.taxId && <p>Tax ID: {data.taxId}</p>}
+                    {data.registration && <p>Reg. no: {data.registration}</p>}
+                    {data.social && <p>{data.social}</p>}
+                  </div>
+                </div>}
+                <div className="doc-title"><span>{data.kind === 'invoice' ? 'INVOICE' : data.receiptType.toUpperCase()}</span><strong>{data.number}</strong>{data.kind === 'invoice' && <em className={`status status-${data.status.toLowerCase().replace(' ', '-')}`}>{data.status}</em>}</div>
+              </div>
+              <div className="doc-rule" />
+              <div className="doc-meta">
+                {(data.customerName || data.customerAddress || data.customerEmail || data.customerPhone || data.customerTaxId) && <div>
+                  <small>{data.kind === 'invoice' ? 'BILL TO' : 'CUSTOMER'}</small>
+                  {data.customerName && <strong>{data.customerName}</strong>}
+                  {data.customerAddress && <span>{data.customerAddress}</span>}
+                  {data.customerEmail && <span>{data.customerEmail}</span>}
+                  {data.customerPhone && <span>{data.customerPhone}</span>}
+                  {data.customerTaxId && <span>Tax ID: {data.customerTaxId}</span>}
+                </div>}
+                <div className="meta-dates">
+                  <div><small>{data.kind === 'invoice' ? 'ISSUE DATE' : 'TRANSACTION DATE'}</small><span>{formatDate(data.issueDate)}{data.kind === 'receipt' && data.transactionTime ? ` · ${data.transactionTime}` : ''}</span></div>
+                  {data.kind === 'invoice' && <div><small>DUE DATE</small><span>{formatDate(data.dueDate)}</span></div>}
+                  <div><small>CURRENCY</small><span>{data.currency}</span></div>
+                  {data.reference && <div><small>PAYMENT REFERENCE</small><span>{data.reference}</span></div>}
+                </div>
+              </div>
+              <table className="doc-items"><thead><tr><th>DESCRIPTION</th><th>QTY</th><th>UNIT PRICE</th><th>DISCOUNT</th><th>TAX</th><th className="align-right">AMOUNT</th></tr></thead><tbody>{data.items.filter(item => item.description || item.price || item.discount).map((item, i) => <tr key={i}><td>{item.description || 'Item'}</td><td>{item.quantity}</td><td>{money(item.price, data.currency)}</td><td>{money(item.discount, data.currency)}</td><td>{item.tax}%</td><td className="align-right">{money(Math.max(0, item.quantity * item.price - item.discount) * (1 + item.tax / 100), data.currency)}</td></tr>)}</tbody></table>
+              <div className="doc-summary-wrap"><div className="doc-payment">{data.paymentMethod && <p><small>{data.kind === 'invoice' ? 'ACCEPTED PAYMENT METHODS' : 'PAYMENT METHOD'}</small><span>{data.paymentMethod}</span></p>}{data.bank && <p><small>BANK DETAILS</small><span>{data.bank}</span></p>}{data.mobileMoney && <p><small>MOBILE MONEY</small><span>{data.mobileMoney}</span></p>}{data.instructions && <p><small>PAYMENT INSTRUCTIONS</small><span>{data.instructions}</span></p>}</div><div className="doc-summary"><div><span>Subtotal</span><b>{money(totals.subtotal, data.currency)}</b></div>{totals.itemDiscount > 0 && <div><span>Item discounts</span><b>−{money(totals.itemDiscount, data.currency)}</b></div>}{totals.discount > 0 && <div><span>Additional discount (pre-tax)</span><b>−{money(totals.discount, data.currency)}</b></div>}{totals.tax > 0 && <div><span>Tax</span><b>{money(totals.tax, data.currency)}</b></div>}{data.shipping > 0 && <div><span>Shipping / delivery</span><b>{money(data.shipping, data.currency)}</b></div>}{data.service > 0 && <div><span>Service charge</span><b>{money(data.service, data.currency)}</b></div>}<div className="grand-total"><span>Total</span><b>{money(totals.total, data.currency)}</b></div>{numberInput(data.paid) > 0 && <div><span>{data.kind === 'receipt' && data.receiptType === 'Refund Receipt' ? 'Amount refunded' : data.kind === 'receipt' ? 'Amount received' : 'Amount paid'}</span><b>{money(data.paid, data.currency)}</b></div>}<div className="balance-row"><span>{data.kind === 'receipt' && data.receiptType === 'Refund Receipt' && totals.balance >= 0 ? 'Refund due' : balanceLabel}</span><b>{money(Math.abs(totals.balance), data.currency)}</b></div>{data.kind === 'receipt' && <div><span>Payment status</span><b>{paidStatus}</b></div>}</div></div>
+              {(data.notes || data.thankYou || data.returnPolicy) && <div className="doc-notes">{data.notes && <p><small>{data.kind === 'invoice' ? 'NOTES & TERMS' : 'NOTES'}</small><span>{data.notes}</span></p>}{data.returnPolicy && <p><small>RETURN POLICY</small><span>{data.returnPolicy}</span></p>}{data.kind === 'receipt' && data.thankYou && <strong>{data.thankYou}</strong>}</div>}
+              {data.businessName && <footer className="doc-footer">Thank you for choosing {data.businessName}.</footer>}
+            </article>
+          </div>
+          <div className="preview-footnote"><span>◈</span> This document is a preview. Review all details before sharing.</div>
+          <div className="share-mobile"><button onClick={shareWhatsApp}>WhatsApp</button><button onClick={emailDocument}>Email</button></div>
+        </section>
+      </main>
+    </div>
+  )
+}
+
+function formatDate(value: string) {
+  if (!value) return '—'
+  const date = new Date(`${value}T00:00:00`)
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' }).format(date)
+}
+
+function validateDocument(data: DocumentData) {
+  if (!data.businessName.trim()) return 'Add your business name before exporting or printing.'
+  if (!data.number.trim()) return 'Add a document number before exporting or printing.'
+  if (!data.issueDate) return `Add a ${data.kind === 'invoice' ? 'issue' : 'transaction'} date before exporting or printing.`
+  if (data.kind === 'invoice' && !data.customerName.trim()) return 'Add a customer name before exporting or printing this invoice.'
+  if (data.kind === 'invoice' && !data.dueDate) return 'Add a due date before exporting or printing this invoice.'
+  const describedItems = data.items.filter(item => item.description.trim())
+  if (describedItems.length === 0) return 'Add at least one described item or service before exporting or printing.'
+  if (describedItems.some(item => numberInput(item.quantity) <= 0)) return 'Each item must have a quantity greater than zero.'
+  if (data.kind === 'invoice' && data.issueDate && data.dueDate && data.dueDate < data.issueDate) return 'The due date cannot be earlier than the issue date.'
+  return ''
+}
+
+function Home({ onStart }: { onStart: (kind: DocumentKind) => void }) {
+  return <div className="home">
+    <header className="topbar home-topbar"><button className="brand brand-button" aria-label="DocGen home"><img className="brand-logo" src={projectLogo} alt="" /></button><span className="local-badge"><span /> Free to use · No account needed</span></header>
+    <main className="hero">
+      <div className="hero-copy"><span className="hero-kicker"><span>✦</span> YOUR BUSINESS, BEAUTIFULLY BILLED</span><h1>Good business<br />deserves <em>great</em><br />paperwork.</h1><p>Create polished invoices and receipts in minutes. Simple to fill out, lovely to look at, and ready to send.</p><div className="hero-actions"><button className="button button-primary large-button" onClick={() => onStart('invoice')}>Create an invoice <span>↗</span></button><button className="button button-secondary large-button" onClick={() => onStart('receipt')}>Create a receipt <span>↗</span></button></div><div className="hero-trust"><span>✓ No sign-up</span><span>✓ Private by design</span><span>✓ Print or save as PDF</span></div></div>
+      <div className="hero-art" aria-hidden="true"><div className="art-glow" /><div className="paper-back"><div /><div /><div /><div /></div><div className="paper-front"><div className="paper-top"><span className="mini-logo">D</span><span className="mini-invoice">INVOICE<br /><b>INV-2408-001</b></span></div><div className="paper-line wide" /><div className="paper-details"><div /><div /></div><div className="paper-table"><i /><i /><i /><i /><i /><i /></div><div className="paper-total"><span>TOTAL DUE</span><b>$2,450.00</b></div><div className="paper-stamp">READY TO SEND <span>✓</span></div></div><span className="float-star star-one">✳</span><span className="float-star star-two">✦</span><div className="float-chip">Made for the way<br />you do business <span>↗</span></div></div>
+      <div className="home-benefits"><div><span className="benefit-icon">✳</span><b>Looks the part</b><small>Professional templates for every business.</small></div><div><span className="benefit-icon">↗</span><b>Maths, handled</b><small>Totals and taxes calculate automatically.</small></div><div><span className="benefit-icon">⌂</span><b>Yours to keep</b><small>Your details stay in your browser.</small></div></div>
+    </main>
+    <footer className="home-footer"><span>© 2026 DocGen</span><span>Thoughtful tools for independent business.</span><span>Works in your browser. No account required.</span></footer>
+  </div>
+}
+
+function FormSection({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+  return <section className="form-section"><div className="section-title"><h2>{title}</h2>{hint && <span>{hint}</span>}</div>{children}</section>
+}
+function Field({ label, value, onChange, type = 'text', placeholder, optional, wide, min, step }: {
+  label: string; value: string | number; onChange: (value: string) => void; type?: string
+  placeholder?: string; optional?: boolean; wide?: boolean; min?: string; step?: string
+}) {
+  return <label className={`field ${wide ? 'field-wide' : ''}`}><span>{label}{optional && <i> · optional</i>}</span><input type={type} value={value} min={min} step={step} placeholder={placeholder} onChange={e => onChange(e.target.value)} /></label>
+}
+function SelectField({ label, value, options, onChange, wide }: { label: string; value: string; options: (string | { value: string; label: string })[]; onChange: (value: string) => void; wide?: boolean }) {
+  return <label className={`field ${wide ? 'field-wide' : ''}`}><span>{label}</span><select value={value} onChange={e => onChange(e.target.value)}>{options.map(option => typeof option === 'string' ? <option key={option} value={option}>{option || 'Select a method'}</option> : <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+}
+
+export default App
