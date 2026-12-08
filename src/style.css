@@ -16,6 +16,10 @@
   --pale-blue: #eef1f7;
   --paper: #fff;
 }
+@media (max-width: 420px) {
+  .return-invoice-button { max-width: 145px; padding: 0 8px; font-size: 10px; }
+  .details-toggle { margin-top: 10px; }
+}
 
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; min-height: 100vh; }
@@ -266,7 +270,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
   .form-section { padding: 17px 0 19px; }
   .preview-area { border-top: 7px solid #edf0ef; }
   .preview-toolbar { min-height: 64px; padding: 10px 17px; }
-  .preview-actions .button-secondary, .preview-actions .more-button { display: none; }
+  .preview-actions .button-secondary:not(.create-receipt-button), .preview-actions .more-button { display: none; }
+  .preview-actions .create-receipt-button { display: inline-flex; padding: 0 8px; font-size: 9px; }
   .preview-actions .button-primary { font-size: 10px; }
   .preview-canvas { padding: 18px 10px 8px; }
   .document-preview { width: min(100%, 560px); min-height: 660px; padding: 36px 26px 28px; }
@@ -482,6 +487,41 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
     transition-duration: .01ms !important;
   }
 }
+
+.details-toggle {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 4px;
+  margin: 14px 0 0;
+  padding: 12px 40px 12px 13px;
+  border: 1px solid #e6e9f0;
+  border-radius: 8px;
+  background: linear-gradient(110deg, #f8f9fc, #fff);
+  color: var(--ink);
+  text-align: left;
+  transition: border-color .16s, background .16s;
+}
+.details-toggle:hover { border-color: #efb07b; background: #fffaf5; }
+.details-toggle > span { font-size: 11px; font-weight: 700; }
+.details-toggle > small { color: #858da0; font-size: 9px; }
+.details-toggle > b { position: absolute; top: 50%; right: 14px; transform: translateY(-50%); color: var(--orange); font-size: 16px; }
+.quick-receipt-meta { display: flex; justify-content: space-between; margin: 18px 0 0; color: #7a8497; font-size: 9px; }
+.quick-receipt-meta b { margin-left: 5px; color: var(--navy); letter-spacing: .3px; }
+.quick-receipt-meta + .form-section { padding-top: 15px; border-top: 0; }
+.quick-receipt-meta + .form-section .section-title h2 { font-size: 15px; }
+.quick-receipt-summary { display: flex; justify-content: space-between; gap: 12px; margin-top: 17px; padding: 12px; border: 1px solid #eceef4; border-radius: 7px; background: #f8f9fc; }
+.quick-receipt-summary > span { display: flex; flex-direction: column; gap: 5px; color: #798295; font-size: 9px; }
+.quick-receipt-summary strong { color: var(--ink); font-size: 12px; }
+.quick-download { width: 100%; margin-top: 12px; background: var(--orange); }
+.quick-download:hover { background: #c95400; }
+.invoice-source-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid #f1dfcf; border-radius: 7px; background: #fffaf5; }
+.invoice-source-card > span { display: flex; flex-direction: column; gap: 5px; }
+.invoice-source-card > span small { color: #9a806f; font-size: 8px; font-weight: 700; letter-spacing: .6px; }
+.invoice-source-card > span strong { color: var(--ink); font-size: 12px; }
+.invoice-source-card > small { flex-basis: 100%; color: #8c8a8b; font-size: 9px; }
+.return-invoice-button { color: var(--navy); border-color: #d7dced; }
 
 @page { size: A4 portrait; margin: 8mm; }
 @media print {

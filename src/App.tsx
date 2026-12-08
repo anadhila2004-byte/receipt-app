@@ -16,7 +16,7 @@ type DocumentData = Profile & {
   shipping: number; service: number; paid: number; paymentMethod: string; bank: string
   mobileMoney: string; reference: string; instructions: string; notes: string
   receiptType: string; transactionTime: string; thankYou: string; returnPolicy: string
-  template: Template; paper: string
+  template: Template; paper: string; sourceInvoiceNumber: string; previouslyPaid: number
 }
 
 const currencies = [
@@ -49,13 +49,28 @@ const newData = (kind: DocumentKind, profile: Profile): DocumentData => ({
   extraDiscount: 0, shipping: 0, service: 0, paid: 0, paymentMethod: '',
   bank: '', mobileMoney: '', reference: '', instructions: '', notes: '', receiptType: 'Sales Receipt',
   transactionTime: new Date().toTimeString().slice(0, 5), thankYou: '',
-  returnPolicy: '', template: 'Modern Minimalist', paper: 'A4',
+  returnPolicy: '', template: 'Modern Minimalist', paper: 'A4', sourceInvoiceNumber: '', previouslyPaid: 0,
 })
 const money = (value: number, currency: string) => {
   try { return new Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: new Intl.NumberFormat(undefined, { style: 'currency', currency }).resolvedOptions().maximumFractionDigits }).format(value) }
   catch { return `${currency} ${value.toFixed(2)}` }
 }
 const numberInput = (value: number) => Number.isFinite(value) && value >= 0 ? value : 0
+
+function calculateTotals(data: DocumentData | null) {
+  const items = data?.items ?? []
+  const subtotal = items.reduce((sum, item) => sum + numberInput(item.quantity) * numberInput(item.price), 0)
+  const itemDiscount = items.reduce((sum, item) => sum + Math.min(numberInput(item.discount), numberInput(item.quantity) * numberInput(item.price)), 0)
+  const discount = Math.min(numberInput(data?.extraDiscount ?? 0), Math.max(0, subtotal - itemDiscount))
+  const taxableFraction = subtotal > itemDiscount ? (subtotal - itemDiscount - discount) / (subtotal - itemDiscount) : 0
+  const tax = items.reduce((sum, item) => {
+    const base = Math.max(0, numberInput(item.quantity) * numberInput(item.price) - numberInput(item.discount))
+    return sum + base * taxableFraction * numberInput(item.tax) / 100
+  }, 0)
+  const total = Math.max(0, subtotal - itemDiscount - discount + tax + numberInput(data?.shipping ?? 0) + numberInput(data?.service ?? 0))
+  const balance = total - numberInput(data?.paid ?? 0) - numberInput(data?.previouslyPaid ?? 0)
+  return { subtotal, itemDiscount, discount, tax, total, balance }
+}
 
 function App() {
   const [data, setData] = useState<DocumentData | null>(null)
@@ -65,20 +80,10 @@ function App() {
   })
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [showReceiptDetails, setShowReceiptDetails] = useState(false)
+  const [linkedInvoice, setLinkedInvoice] = useState<DocumentData | null>(null)
 
-  const totals = useMemo(() => {
-    const items = data?.items ?? []
-    const subtotal = items.reduce((sum, item) => sum + numberInput(item.quantity) * numberInput(item.price), 0)
-    const itemDiscount = items.reduce((sum, item) => sum + Math.min(numberInput(item.discount), numberInput(item.quantity) * numberInput(item.price)), 0)
-    const discount = Math.min(numberInput(data?.extraDiscount ?? 0), Math.max(0, subtotal - itemDiscount))
-    const taxableFraction = subtotal > itemDiscount ? (subtotal - itemDiscount - discount) / (subtotal - itemDiscount) : 0
-    const tax = items.reduce((sum, item) => {
-      const base = Math.max(0, numberInput(item.quantity) * numberInput(item.price) - numberInput(item.discount))
-      return sum + base * taxableFraction * numberInput(item.tax) / 100
-    }, 0)
-    const total = Math.max(0, subtotal - itemDiscount - discount + tax + numberInput(data?.shipping ?? 0) + numberInput(data?.service ?? 0))
-    return { subtotal, itemDiscount, discount, tax, total, balance: total - numberInput(data?.paid ?? 0) }
-  }, [data])
+  const totals = useMemo(() => calculateTotals(data), [data])
 
   const update = (key: keyof DocumentData, value: string | number) => setData(current => current ? { ...current, [key]: value } : current)
   const updateItem = (index: number, key: keyof Item, value: string | number) => setData(current => current ? {
@@ -93,11 +98,78 @@ function App() {
   } : current)
   const start = (kind: DocumentKind) => {
     setData(newData(kind, profile))
+    setShowReceiptDetails(false)
+    setLinkedInvoice(null)
     setNotice('')
+  }
+  const updateQuickReceiptAmount = (value: string) => {
+    const amount = numberInput(Number(value))
+    setData(current => {
+      if (!current) return current
+      if (current.sourceInvoiceNumber) return { ...current, paid: amount }
+      const firstItem = current.items[0] ?? { description: '', quantity: 1, price: 0, discount: 0, tax: 0 }
+      return {
+        ...current,
+        paid: amount,
+        items: [{ ...firstItem, quantity: 1, price: amount, discount: 0, tax: 0 }, ...current.items.slice(1)],
+      }
+    })
+  }
+  const createReceiptFromInvoice = () => {
+    if (!data || data.kind !== 'invoice') return
+    const outstanding = Math.max(0, totals.balance)
+    const invoicePaid = numberInput(data.paid)
+    const alreadySettled = outstanding === 0
+    if (alreadySettled && invoicePaid <= 0) {
+      setNotice('This invoice has no recorded payment amount. Update the amount paid first, or start a standalone receipt.')
+      return
+    }
+    const invoice = data
+    setLinkedInvoice(alreadySettled ? null : invoice)
+    setData({
+      ...invoice,
+      kind: 'receipt',
+      number: makeNumber('receipt'),
+      issueDate: today,
+      dueDate: today,
+      status: 'Draft',
+      receiptType: 'Payment Receipt',
+      transactionTime: new Date().toTimeString().slice(0, 5),
+      paymentMethod: '',
+      paid: alreadySettled ? invoicePaid : outstanding,
+      reference: '',
+      notes: '',
+      bank: '',
+      mobileMoney: '',
+      instructions: '',
+      thankYou: '',
+      returnPolicy: '',
+      sourceInvoiceNumber: invoice.number,
+      previouslyPaid: alreadySettled ? 0 : invoicePaid,
+      items: invoice.items.map(item => ({ ...item })),
+    })
+    setShowReceiptDetails(false)
+    setNotice('Invoice details copied. Confirm the amount received and choose the payment method.')
+  }
+  const recordReceiptPayment = () => {
+    if (!linkedInvoice || !data || data.kind !== 'receipt') return
+    const validationMessage = validateDocument(data)
+    if (validationMessage) { setNotice(validationMessage); return }
+    const invoiceTotals = calculateTotals(linkedInvoice)
+    const previouslyPaid = numberInput(linkedInvoice.paid)
+    const received = Math.min(numberInput(data.paid), Math.max(0, invoiceTotals.total - previouslyPaid))
+    const paid = previouslyPaid + received
+    const status = paid >= invoiceTotals.total ? 'Paid' : paid > 0 ? 'Partially Paid' : linkedInvoice.status
+    setData({ ...linkedInvoice, paid, status })
+    setLinkedInvoice(null)
+    setShowReceiptDetails(false)
+    setNotice(`Payment of ${money(received, linkedInvoice.currency)} recorded. Remaining balance: ${money(Math.max(0, invoiceTotals.total - paid), linkedInvoice.currency)}.`)
   }
   const backHome = () => {
     if (data && !window.confirm('Leave this document? Unsaved document details will be lost.')) return
     setData(null)
+    setLinkedInvoice(null)
+    setShowReceiptDetails(false)
     setNotice('')
   }
   const saveProfile = () => {
@@ -114,10 +186,18 @@ function App() {
   }
   const clear = () => {
     if (window.confirm('Clear this document? Any information not saved in your business profile will be lost.')) {
-      setData(null); setNotice('')
+      setData(null); setLinkedInvoice(null); setShowReceiptDetails(false); setNotice('')
     }
   }
-  const shareText = () => `${data?.kind === 'invoice' ? 'Invoice' : data?.receiptType}: ${data?.number} — ${money(totals.total, data?.currency || 'USD')}${data?.customerName ? ` for ${data.customerName}` : ''}.`
+  const shareText = () => {
+    if (!data) return ''
+    const customer = data.customerName ? ` for ${data.customerName}` : ''
+    if (data.kind === 'receipt') {
+      const label = data.receiptType === 'Refund Receipt' ? 'Refunded' : 'Received'
+      return `${data.receiptType} ${data.number} — ${label} ${money(data.paid, data.currency)}${customer}${data.sourceInvoiceNumber ? ` for invoice ${data.sourceInvoiceNumber}` : ''}.`
+    }
+    return `Invoice ${data.number} — ${money(totals.total, data.currency)}${customer}.`
+  }
   const shareWhatsApp = () => window.open(`https://wa.me/?text=${encodeURIComponent(shareText())}`, '_blank', 'noopener,noreferrer')
   const emailDocument = () => {
     if (!data?.customerEmail) { setNotice('Add a customer email address before preparing an email.'); return }
@@ -163,8 +243,9 @@ function App() {
   }
 
   if (!data) return <Home onStart={start} />
-  const balanceLabel = totals.balance >= 0 ? 'Balance due' : 'Change due'
-  const paidStatus = totals.total > 0 && totals.balance <= 0 ? 'Paid' : numberInput(data.paid) > 0 ? 'Partially Paid' : 'Unpaid'
+  const balanceLabel = totals.balance < 0 ? 'Change due' : data.sourceInvoiceNumber ? 'Invoice balance due' : 'Balance due'
+  const cumulativePaid = numberInput(data.paid) + numberInput(data.previouslyPaid)
+  const paidStatus = totals.total > 0 && cumulativePaid >= totals.total ? 'Paid' : cumulativePaid > 0 ? 'Partially Paid' : 'Unpaid'
 
   return (
     <div className="app-shell">
@@ -172,6 +253,7 @@ function App() {
         <button className="brand brand-button" onClick={backHome} aria-label="Return to DocGen home"><img className="brand-logo" src={projectLogo} alt="" /></button>
         <div className="topbar-right">
           <span className="local-badge"><span /> Saved locally, no account</span>
+          {linkedInvoice && data.kind === 'receipt' && <button className="button button-quiet return-invoice-button" onClick={recordReceiptPayment}>Record payment to invoice</button>}
           <button className="button button-quiet" onClick={clear}>Clear document</button>
         </div>
       </header>
@@ -184,6 +266,34 @@ function App() {
           </div>
           {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Dismiss">×</button></div>}
           <div className="form-scroll">
+            {data.kind === 'receipt' && <button className="details-toggle" aria-expanded={showReceiptDetails} aria-controls="receipt-full-details" onClick={() => setShowReceiptDetails(value => !value)}>
+              <span>{showReceiptDetails ? 'Back to quick receipt' : 'More details'}</span>
+              <small>{showReceiptDetails ? 'Keep it simple' : 'Taxes, items, business profile, notes and templates'}</small>
+              <b>{showReceiptDetails ? '↑' : '＋'}</b>
+            </button>}
+            {data.kind === 'receipt' && !showReceiptDetails && <>
+              <div className="quick-receipt-meta"><span>RECEIPT <b>{data.number}</b></span><span>{formatDate(data.issueDate)}</span></div>
+              <FormSection title={linkedInvoice ? 'Record a payment' : data.sourceInvoiceNumber ? 'Payment receipt' : 'Quick receipt'} hint={data.sourceInvoiceNumber ? 'Invoice details are already filled in' : 'Just the essentials'}>
+                <div className="field-grid">
+                  <Field label="Business name" value={data.businessName} onChange={v => update('businessName', v)} placeholder="Your business name" />
+                  <SelectField label="Currency" value={data.currency} options={currencies.map(([code, name]) => ({ value: code, label: `${code} — ${name}` }))} onChange={v => update('currency', v)} />
+                  <Field label="Customer name" value={data.customerName} onChange={v => update('customerName', v)} placeholder="Customer name" optional wide />
+                  {data.sourceInvoiceNumber ? <div className="invoice-source-card field-wide">
+                    <span><small>FROM INVOICE</small><strong>{data.sourceInvoiceNumber}</strong></span>
+                    <span><small>{linkedInvoice ? 'OUTSTANDING' : 'INVOICE TOTAL'}</small><strong>{money(linkedInvoice ? Math.max(0, totals.total - data.previouslyPaid) : totals.total, data.currency)}</strong></span>
+                    <small>{data.items.length} invoice item{data.items.length === 1 ? '' : 's'} copied</small>
+                  </div> : <>
+                    <label className="field field-wide"><span>What was sold?</span><input value={data.items[0]?.description ?? ''} onChange={e => updateItem(0, 'description', e.target.value)} placeholder="Product or service" /></label>
+                  </>}
+                  <Field label={data.receiptType === 'Refund Receipt' ? 'Amount refunded' : 'Amount received'} type="number" min="0" step="any" value={data.paid} onChange={updateQuickReceiptAmount} />
+                  <SelectField label="Payment method" value={data.paymentMethod} options={['', 'Cash', 'Mobile Money', 'Card', 'Bank Transfer', 'Other']} onChange={v => update('paymentMethod', v)} />
+                  <Field label="Payment reference" value={data.reference} onChange={v => update('reference', v)} placeholder="Optional" optional wide />
+                </div>
+                <div className="quick-receipt-summary"><span>{linkedInvoice ? 'Balance after payment' : 'Receipt total'}<strong>{money(linkedInvoice ? Math.max(0, totals.balance) : totals.total, data.currency)}</strong></span><span>Payment status<strong>{paidStatus}</strong></span></div>
+                <button className="button button-primary quick-download" onClick={downloadPdf} disabled={busy}>{busy ? 'Preparing receipt…' : '↓  Create receipt PDF'}</button>
+              </FormSection>
+            </>}
+            {(data.kind === 'invoice' || showReceiptDetails) && <div id="receipt-full-details">
             <FormSection title="Your business" hint="Your details appear on the document">
               <div className="field-grid">
                 <Field label="Business name" value={data.businessName} onChange={v => update('businessName', v)} placeholder="e.g. Northstar Studio" />
@@ -272,12 +382,13 @@ function App() {
               <div className="template-picker">{templates.map((template, i) => <button key={template} className={`template-option ${data.template === template ? 'selected' : ''}`} onClick={() => update('template', template)}><span className={`template-swatch swatch-${i}`}><i /><i /><i /></span><span>{template}</span>{data.template === template && <b>✓</b>}</button>)}</div>
               <SelectField label="Print size" value={data.paper} options={['A4', 'A5', '80mm thermal', '58mm thermal']} onChange={v => update('paper', v)} />
             </FormSection>
-            <div className="mobile-actions"><button className="button button-primary" onClick={downloadPdf} disabled={busy}>{busy ? 'Preparing PDF…' : 'Download PDF'}</button><button className="button button-secondary" onClick={printDocument}>Print</button></div>
+            </div>}
+            {(data.kind === 'invoice' || showReceiptDetails) && <div className="mobile-actions"><button className="button button-primary" onClick={downloadPdf} disabled={busy}>{busy ? 'Preparing PDF…' : 'Download PDF'}</button><button className="button button-secondary" onClick={printDocument}>Print</button></div>}
           </div>
         </section>
 
         <section className="preview-area">
-          <div className="preview-toolbar"><div><p className="eyebrow">LIVE PREVIEW</p><span>Changes appear instantly</span></div><div className="preview-actions"><button className="button button-secondary" onClick={printDocument}>⎙ <span>Print</span></button><button className="button button-primary" onClick={downloadPdf} disabled={busy}>{busy ? 'Preparing…' : <>↓ <span>Download PDF</span></>}</button><button className="icon-button more-button" title="More sharing options" onClick={() => document.getElementById('share-menu')?.classList.toggle('open')}>···</button><div className="share-menu" id="share-menu"><button onClick={shareWhatsApp}>Share via WhatsApp</button><button onClick={emailDocument}>Prepare email</button><button disabled title="Secure publishing requires a backend service">Create secure document link <small>Backend required</small></button></div></div></div>
+          <div className="preview-toolbar"><div><p className="eyebrow">LIVE PREVIEW</p><span>Changes appear instantly</span></div><div className="preview-actions">{data.kind === 'invoice' && <button className="button button-secondary create-receipt-button" onClick={createReceiptFromInvoice}>Create receipt</button>}<button className="button button-secondary print-button" onClick={printDocument}>⎙ <span>Print</span></button><button className="button button-primary" onClick={downloadPdf} disabled={busy}>{busy ? 'Preparing…' : <>↓ <span>{data.kind === 'receipt' ? 'Download receipt' : 'Download PDF'}</span></>}</button><button className="icon-button more-button" title="More sharing options" onClick={() => document.getElementById('share-menu')?.classList.toggle('open')}>···</button><div className="share-menu" id="share-menu"><button onClick={shareWhatsApp}>Share via WhatsApp</button><button onClick={emailDocument}>Prepare email</button><button disabled title="Secure publishing requires a backend service">Create secure document link <small>Backend required</small></button></div></div></div>
           <div className="preview-canvas">
             <article id="document-preview" className={`document-preview template-${data.template.toLowerCase().replace(/[^a-z]+/g, '-')}${data.paper.includes('thermal') ? ' thermal-preview' : ''}`}>
               <div className="doc-topline" />
@@ -293,7 +404,7 @@ function App() {
                     {data.social && <p>{data.social}</p>}
                   </div>
                 </div>}
-                <div className="doc-title"><span>{data.kind === 'invoice' ? 'INVOICE' : data.receiptType.toUpperCase()}</span><strong>{data.number}</strong>{data.kind === 'invoice' && <em className={`status status-${data.status.toLowerCase().replace(' ', '-')}`}>{data.status}</em>}</div>
+                <div className="doc-title"><span>{data.kind === 'invoice' ? 'INVOICE' : data.receiptType.toUpperCase()}</span><strong>{data.number}</strong><em className={`status status-${(data.kind === 'invoice' ? data.status : paidStatus).toLowerCase().replace(' ', '-')}`}>{data.kind === 'invoice' ? data.status : paidStatus}</em></div>
               </div>
               <div className="doc-rule" />
               <div className="doc-meta">
@@ -309,11 +420,32 @@ function App() {
                   <div><small>{data.kind === 'invoice' ? 'ISSUE DATE' : 'TRANSACTION DATE'}</small><span>{formatDate(data.issueDate)}{data.kind === 'receipt' && data.transactionTime ? ` · ${data.transactionTime}` : ''}</span></div>
                   {data.kind === 'invoice' && <div><small>DUE DATE</small><span>{formatDate(data.dueDate)}</span></div>}
                   <div><small>CURRENCY</small><span>{data.currency}</span></div>
+                  {data.sourceInvoiceNumber && <div><small>INVOICE</small><span>{data.sourceInvoiceNumber}</span></div>}
                   {data.reference && <div><small>PAYMENT REFERENCE</small><span>{data.reference}</span></div>}
                 </div>
               </div>
               <table className="doc-items"><thead><tr><th>DESCRIPTION</th><th>QTY</th><th>UNIT PRICE</th><th>DISCOUNT</th><th>TAX</th><th className="align-right">AMOUNT</th></tr></thead><tbody>{data.items.filter(item => item.description || item.price || item.discount).map((item, i) => <tr key={i}><td>{item.description || 'Item'}</td><td>{item.quantity}</td><td>{money(item.price, data.currency)}</td><td>{money(item.discount, data.currency)}</td><td>{item.tax}%</td><td className="align-right">{money(Math.max(0, item.quantity * item.price - item.discount) * (1 + item.tax / 100), data.currency)}</td></tr>)}</tbody></table>
-              <div className="doc-summary-wrap"><div className="doc-payment">{data.paymentMethod && <p><small>{data.kind === 'invoice' ? 'ACCEPTED PAYMENT METHODS' : 'PAYMENT METHOD'}</small><span>{data.paymentMethod}</span></p>}{data.bank && <p><small>BANK DETAILS</small><span>{data.bank}</span></p>}{data.mobileMoney && <p><small>MOBILE MONEY</small><span>{data.mobileMoney}</span></p>}{data.instructions && <p><small>PAYMENT INSTRUCTIONS</small><span>{data.instructions}</span></p>}</div><div className="doc-summary"><div><span>Subtotal</span><b>{money(totals.subtotal, data.currency)}</b></div>{totals.itemDiscount > 0 && <div><span>Item discounts</span><b>−{money(totals.itemDiscount, data.currency)}</b></div>}{totals.discount > 0 && <div><span>Additional discount (pre-tax)</span><b>−{money(totals.discount, data.currency)}</b></div>}{totals.tax > 0 && <div><span>Tax</span><b>{money(totals.tax, data.currency)}</b></div>}{data.shipping > 0 && <div><span>Shipping / delivery</span><b>{money(data.shipping, data.currency)}</b></div>}{data.service > 0 && <div><span>Service charge</span><b>{money(data.service, data.currency)}</b></div>}<div className="grand-total"><span>Total</span><b>{money(totals.total, data.currency)}</b></div>{numberInput(data.paid) > 0 && <div><span>{data.kind === 'receipt' && data.receiptType === 'Refund Receipt' ? 'Amount refunded' : data.kind === 'receipt' ? 'Amount received' : 'Amount paid'}</span><b>{money(data.paid, data.currency)}</b></div>}<div className="balance-row"><span>{data.kind === 'receipt' && data.receiptType === 'Refund Receipt' && totals.balance >= 0 ? 'Refund due' : balanceLabel}</span><b>{money(Math.abs(totals.balance), data.currency)}</b></div>{data.kind === 'receipt' && <div><span>Payment status</span><b>{paidStatus}</b></div>}</div></div>
+              <div className="doc-summary-wrap">
+                <div className="doc-payment">
+                  {data.paymentMethod && <p><small>{data.kind === 'invoice' ? 'ACCEPTED PAYMENT METHODS' : 'PAYMENT METHOD'}</small><span>{data.paymentMethod}</span></p>}
+                  {data.bank && <p><small>BANK DETAILS</small><span>{data.bank}</span></p>}
+                  {data.mobileMoney && <p><small>MOBILE MONEY</small><span>{data.mobileMoney}</span></p>}
+                  {data.instructions && <p><small>PAYMENT INSTRUCTIONS</small><span>{data.instructions}</span></p>}
+                </div>
+                <div className="doc-summary">
+                  <div><span>Subtotal</span><b>{money(totals.subtotal, data.currency)}</b></div>
+                  {totals.itemDiscount > 0 && <div><span>Item discounts</span><b>−{money(totals.itemDiscount, data.currency)}</b></div>}
+                  {totals.discount > 0 && <div><span>Additional discount (pre-tax)</span><b>−{money(totals.discount, data.currency)}</b></div>}
+                  {totals.tax > 0 && <div><span>Tax</span><b>{money(totals.tax, data.currency)}</b></div>}
+                  {data.shipping > 0 && <div><span>Shipping / delivery</span><b>{money(data.shipping, data.currency)}</b></div>}
+                  {data.service > 0 && <div><span>Service charge</span><b>{money(data.service, data.currency)}</b></div>}
+                  <div className="grand-total"><span>Total</span><b>{money(totals.total, data.currency)}</b></div>
+                  {data.previouslyPaid > 0 && <div><span>Previous payments</span><b>{money(data.previouslyPaid, data.currency)}</b></div>}
+                  {numberInput(data.paid) > 0 && <div><span>{data.kind === 'receipt' && data.receiptType === 'Refund Receipt' ? 'Amount refunded' : data.kind === 'receipt' ? 'Amount received' : 'Amount paid'}</span><b>{money(data.paid, data.currency)}</b></div>}
+                  <div className="balance-row"><span>{data.kind === 'receipt' && data.receiptType === 'Refund Receipt' && totals.balance >= 0 ? 'Refund due' : balanceLabel}</span><b>{money(Math.abs(totals.balance), data.currency)}</b></div>
+                  {data.kind === 'receipt' && <div><span>Payment status</span><b>{paidStatus}</b></div>}
+                </div>
+              </div>
               {(data.notes || data.thankYou || data.returnPolicy) && <div className="doc-notes">{data.notes && <p><small>{data.kind === 'invoice' ? 'NOTES & TERMS' : 'NOTES'}</small><span>{data.notes}</span></p>}{data.returnPolicy && <p><small>RETURN POLICY</small><span>{data.returnPolicy}</span></p>}{data.kind === 'receipt' && data.thankYou && <strong>{data.thankYou}</strong>}</div>}
               {data.businessName && <footer className="doc-footer">Thank you for choosing {data.businessName}.</footer>}
             </article>
@@ -338,6 +470,8 @@ function validateDocument(data: DocumentData) {
   if (!data.issueDate) return `Add a ${data.kind === 'invoice' ? 'issue' : 'transaction'} date before exporting or printing.`
   if (data.kind === 'invoice' && !data.customerName.trim()) return 'Add a customer name before exporting or printing this invoice.'
   if (data.kind === 'invoice' && !data.dueDate) return 'Add a due date before exporting or printing this invoice.'
+  if (data.kind === 'receipt' && numberInput(data.paid) <= 0) return 'Enter an amount received before exporting or printing this receipt.'
+  if (data.kind === 'receipt' && !data.paymentMethod) return 'Choose a payment method before exporting or printing this receipt.'
   const describedItems = data.items.filter(item => item.description.trim())
   if (describedItems.length === 0) return 'Add at least one described item or service before exporting or printing.'
   if (describedItems.some(item => numberInput(item.quantity) <= 0)) return 'Each item must have a quantity greater than zero.'
