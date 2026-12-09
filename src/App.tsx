@@ -1,9 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 const projectLogo = new URL('./images/logo.png', import.meta.url).href
 
 type DocumentKind = 'invoice' | 'receipt'
-type Template = 'Modern Minimalist' | 'Corporate' | 'Restaurant & Retail' | 'Classic Business' | 'Compact Thermal'
 type Item = { description: string; quantity: number; price: number; discount: number; tax: number }
 type Profile = {
   businessName: string; address: string; phone: string; email: string; website: string
@@ -12,11 +11,11 @@ type Profile = {
 type DocumentData = Profile & {
   kind: DocumentKind; number: string; issueDate: string; dueDate: string; currency: string
   status: string; customerName: string; customerAddress: string; customerPhone: string
-  customerEmail: string; customerTaxId: string; items: Item[]; extraDiscount: number
+  customerEmail: string; customerTaxId: string; items: Item[]; extraDiscount: number; vatRate: number
   shipping: number; service: number; paid: number; paymentMethod: string; bank: string
   mobileMoney: string; reference: string; instructions: string; notes: string
   receiptType: string; transactionTime: string; thankYou: string; returnPolicy: string
-  template: Template; paper: string; sourceInvoiceNumber: string; previouslyPaid: number
+  sourceInvoiceNumber: string; previouslyPaid: number
 }
 
 const currencies = [
@@ -34,7 +33,7 @@ const currencies = [
   ['ETB', 'Ethiopian Birr'], ['ZMW', 'Zambian Kwacha'], ['BWP', 'Botswana Pula'],
   ['MUR', 'Mauritian Rupee'], ['PKR', 'Pakistani Rupee'], ['BDT', 'Bangladeshi Taka'],
 ] as const
-const templates: Template[] = ['Modern Minimalist', 'Corporate', 'Restaurant & Retail', 'Classic Business', 'Compact Thermal']
+const paymentMethods = ['', 'Bank transfer', 'Cash', 'Mobile Money (MoMo)']
 const localDate = (date: Date) => {
   const offset = date.getTimezoneOffset() * 60000
   return new Date(date.getTime() - offset).toISOString().slice(0, 10)
@@ -46,10 +45,10 @@ const newData = (kind: DocumentKind, profile: Profile): DocumentData => ({
   ...profile, kind, number: makeNumber(kind), issueDate: today, dueDate: today, currency: 'USD',
   status: 'Draft', customerName: '', customerAddress: '', customerPhone: '', customerEmail: '',
   customerTaxId: '', items: [{ description: '', quantity: 1, price: 0, discount: 0, tax: 0 }],
-  extraDiscount: 0, shipping: 0, service: 0, paid: 0, paymentMethod: '',
+  extraDiscount: 0, vatRate: 0, shipping: 0, service: 0, paid: 0, paymentMethod: '',
   bank: '', mobileMoney: '', reference: '', instructions: '', notes: '', receiptType: 'Sales Receipt',
   transactionTime: new Date().toTimeString().slice(0, 5), thankYou: '',
-  returnPolicy: '', template: 'Modern Minimalist', paper: 'A4', sourceInvoiceNumber: '', previouslyPaid: 0,
+  returnPolicy: '', sourceInvoiceNumber: '', previouslyPaid: 0,
 })
 const money = (value: number, currency: string) => {
   try { return new Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: new Intl.NumberFormat(undefined, { style: 'currency', currency }).resolvedOptions().maximumFractionDigits }).format(value) }
@@ -67,9 +66,10 @@ function calculateTotals(data: DocumentData | null) {
     const base = Math.max(0, numberInput(item.quantity) * numberInput(item.price) - numberInput(item.discount))
     return sum + base * taxableFraction * numberInput(item.tax) / 100
   }, 0)
-  const total = Math.max(0, subtotal - itemDiscount - discount + tax + numberInput(data?.shipping ?? 0) + numberInput(data?.service ?? 0))
+  const vat = Math.max(0, subtotal - itemDiscount - discount) * numberInput(data?.vatRate ?? 0) / 100
+  const total = Math.max(0, subtotal - itemDiscount - discount + tax + vat + numberInput(data?.shipping ?? 0) + numberInput(data?.service ?? 0))
   const balance = total - numberInput(data?.paid ?? 0) - numberInput(data?.previouslyPaid ?? 0)
-  return { subtotal, itemDiscount, discount, tax, total, balance }
+  return { subtotal, itemDiscount, discount, tax, vat, total, balance }
 }
 
 function App() {
@@ -211,11 +211,9 @@ function App() {
     if (!data) return
     const validationMessage = validateDocument(data)
     if (validationMessage) { setNotice(validationMessage); return }
-    const sizes: Record<string, string> = { A4: 'A4 portrait', A5: 'A5 portrait', '80mm thermal': '80mm auto', '58mm thermal': '58mm auto' }
-    const margins: Record<string, string> = { A4: '8mm', A5: '6mm', '80mm thermal': '4mm', '58mm thermal': '3mm' }
     const style = document.createElement('style')
     style.id = 'document-print-settings'
-    style.textContent = `@page { size: ${sizes[data.paper]}; margin: ${margins[data.paper]}; }`
+    style.textContent = '@page { size: A4 portrait; margin: 8mm; }'
     document.getElementById('document-print-settings')?.remove()
     document.head.appendChild(style)
     window.addEventListener('afterprint', () => style.remove(), { once: true })
@@ -230,11 +228,16 @@ function App() {
     try {
       const { default: html2pdf } = await import('html2pdf.js')
       await html2pdf().set({
-        margin: data.paper.includes('thermal') ? [5, 5, 5, 5] : [8, 8, 8, 8],
+        margin: [8, 8, 8, 8],
         filename: `${data.number}.pdf`,
         image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
-        jsPDF: { unit: 'mm', format: data.paper === 'A5' ? 'a5' : data.paper === '80mm thermal' ? [80, 297] : data.paper === '58mm thermal' ? [58, 297] : 'a4', orientation: 'portrait' },
+        html2canvas: {
+          scale: 2,
+          useCORS: true,
+          backgroundColor: '#ffffff',
+          onclone: (clonedDocument: Document) => clonedDocument.getElementById('document-preview')?.classList.add('pdf-export'),
+        },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
       }).from(element).save()
     } catch (error) {
       console.error('PDF generation failed', error)
@@ -268,7 +271,7 @@ function App() {
           <div className="form-scroll">
             {data.kind === 'receipt' && <button className="details-toggle" aria-expanded={showReceiptDetails} aria-controls="receipt-full-details" onClick={() => setShowReceiptDetails(value => !value)}>
               <span>{showReceiptDetails ? 'Back to quick receipt' : 'More details'}</span>
-              <small>{showReceiptDetails ? 'Keep it simple' : 'Taxes, items, business profile, notes and templates'}</small>
+              <small>{showReceiptDetails ? 'Keep it simple' : 'Taxes, items, business profile and notes'}</small>
               <b>{showReceiptDetails ? '↑' : '＋'}</b>
             </button>}
             {data.kind === 'receipt' && !showReceiptDetails && <>
@@ -286,7 +289,7 @@ function App() {
                     <label className="field field-wide"><span>What was sold?</span><input value={data.items[0]?.description ?? ''} onChange={e => updateItem(0, 'description', e.target.value)} placeholder="Product or service" /></label>
                   </>}
                   <Field label={data.receiptType === 'Refund Receipt' ? 'Amount refunded' : 'Amount received'} type="number" min="0" step="any" value={data.paid} onChange={updateQuickReceiptAmount} />
-                  <SelectField label="Payment method" value={data.paymentMethod} options={['', 'Cash', 'Mobile Money', 'Card', 'Bank Transfer', 'Other']} onChange={v => update('paymentMethod', v)} />
+                  <SelectField label="Payment method" value={data.paymentMethod} options={paymentMethods} onChange={v => update('paymentMethod', v)} />
                   <Field label="Payment reference" value={data.reference} onChange={v => update('reference', v)} placeholder="Optional" optional wide />
                 </div>
                 <div className="quick-receipt-summary"><span>{linkedInvoice ? 'Balance after payment' : 'Receipt total'}<strong>{money(linkedInvoice ? Math.max(0, totals.balance) : totals.total, data.currency)}</strong></span><span>Payment status<strong>{paidStatus}</strong></span></div>
@@ -350,7 +353,7 @@ function App() {
                     <Field label="Quantity" type="number" min="0" value={item.quantity} onChange={v => updateItem(index, 'quantity', numberInput(Number(v)))} />
                     <Field label="Unit price" type="number" min="0" step="any" value={item.price} onChange={v => updateItem(index, 'price', numberInput(Number(v)))} />
                     <Field label="Discount" type="number" min="0" step="any" value={item.discount} onChange={v => updateItem(index, 'discount', numberInput(Number(v)))} optional />
-                    <Field label="Tax %" type="number" min="0" step="any" value={item.tax} onChange={v => updateItem(index, 'tax', numberInput(Number(v)))} optional />
+                    <Field label="Item tax / VAT %" type="number" min="0" step="any" value={item.tax} onChange={v => updateItem(index, 'tax', numberInput(Number(v)))} optional />
                   </div>
                   <div className="item-line-total">Line total <strong>{money(Math.max(0, item.quantity * item.price - item.discount) * (1 + item.tax / 100), data.currency)}</strong></div>
                 </div>)}
@@ -360,17 +363,19 @@ function App() {
 
             <FormSection title="Payment & totals">
               <div className="field-grid">
-                {data.kind === 'invoice' ? <Field label="Accepted payment methods" value={data.paymentMethod} onChange={v => update('paymentMethod', v)} placeholder="Cash, card, bank transfer..." optional /> :
-                  <SelectField label="Payment method" value={data.paymentMethod} options={['', 'Cash', 'Mobile Money', 'Card', 'Bank Transfer', 'Other']} onChange={v => update('paymentMethod', v)} />}
+                {data.kind === 'invoice' ?
+                  <SelectField label="Accepted payment method" value={data.paymentMethod} options={paymentMethods} onChange={v => update('paymentMethod', v)} optional /> :
+                  <SelectField label="Payment method" value={data.paymentMethod} options={paymentMethods} onChange={v => update('paymentMethod', v)} />}
                 <Field label={data.kind === 'receipt' ? data.receiptType === 'Refund Receipt' ? 'Amount refunded' : 'Amount received' : 'Amount paid'} type="number" min="0" step="any" value={data.paid} onChange={v => update('paid', numberInput(Number(v)))} />
                 <Field label="Additional discount (pre-tax)" type="number" min="0" step="any" value={data.extraDiscount} onChange={v => update('extraDiscount', numberInput(Number(v)))} optional />
+                <Field label="VAT (%)" type="number" min="0" step="any" value={data.vatRate} onChange={v => update('vatRate', numberInput(Number(v)))} optional />
                 <Field label="Shipping / delivery" type="number" min="0" step="any" value={data.shipping} onChange={v => update('shipping', numberInput(Number(v)))} optional />
                 <Field label="Service charge" type="number" min="0" step="any" value={data.service} onChange={v => update('service', numberInput(Number(v)))} optional />
                 <Field label="Bank details" value={data.bank} onChange={v => update('bank', v)} placeholder="Account name, number, bank" optional />
                 <Field label="Mobile Money details" value={data.mobileMoney} onChange={v => update('mobileMoney', v)} placeholder="Provider and payment number" optional />
                 <Field label="Payment instructions" value={data.instructions} onChange={v => update('instructions', v)} placeholder="How to complete payment" optional wide />
               </div>
-              <div className="totals-mini"><span>Subtotal</span><b>{money(totals.subtotal, data.currency)}</b><span>Discounts</span><b>−{money(totals.itemDiscount + totals.discount, data.currency)}</b><span>Tax</span><b>{money(totals.tax, data.currency)}</b><strong>Total</strong><strong>{money(totals.total, data.currency)}</strong><strong>{data.kind === 'receipt' ? 'Payment status' : 'Balance due'}</strong><strong>{data.kind === 'receipt' ? paidStatus : money(Math.max(0, totals.balance), data.currency)}</strong></div>
+              <div className="totals-mini"><span>Subtotal</span><b>{money(totals.subtotal, data.currency)}</b><span>Discounts</span><b>−{money(totals.itemDiscount + totals.discount, data.currency)}</b><span>Item tax / VAT</span><b>{money(totals.tax, data.currency)}</b>{totals.vat > 0 && <><span>VAT ({data.vatRate}%)</span><b>{money(totals.vat, data.currency)}</b></>}<strong>Total</strong><strong>{money(totals.total, data.currency)}</strong><strong>{data.kind === 'receipt' ? 'Payment status' : 'Balance due'}</strong><strong>{data.kind === 'receipt' ? paidStatus : money(Math.max(0, totals.balance), data.currency)}</strong></div>
             </FormSection>
 
             <FormSection title={data.kind === 'invoice' ? 'Notes & terms' : 'Message & policy'}>
@@ -378,10 +383,6 @@ function App() {
               <div className="spacer" /><Field label={data.kind === 'invoice' ? 'Notes / terms and conditions' : 'Additional notes'} value={data.notes} onChange={v => update('notes', v)} placeholder="Add any helpful details..." optional wide />
             </FormSection>
 
-            <FormSection title="Choose a template">
-              <div className="template-picker">{templates.map((template, i) => <button key={template} className={`template-option ${data.template === template ? 'selected' : ''}`} onClick={() => update('template', template)}><span className={`template-swatch swatch-${i}`}><i /><i /><i /></span><span>{template}</span>{data.template === template && <b>✓</b>}</button>)}</div>
-              <SelectField label="Print size" value={data.paper} options={['A4', 'A5', '80mm thermal', '58mm thermal']} onChange={v => update('paper', v)} />
-            </FormSection>
             </div>}
             {(data.kind === 'invoice' || showReceiptDetails) && <div className="mobile-actions"><button className="button button-primary" onClick={downloadPdf} disabled={busy}>{busy ? 'Preparing PDF…' : 'Download PDF'}</button><button className="button button-secondary" onClick={printDocument}>Print</button></div>}
           </div>
@@ -390,11 +391,12 @@ function App() {
         <section className="preview-area">
           <div className="preview-toolbar"><div><p className="eyebrow">LIVE PREVIEW</p><span>Changes appear instantly</span></div><div className="preview-actions">{data.kind === 'invoice' && <button className="button button-secondary create-receipt-button" onClick={createReceiptFromInvoice}>Create receipt</button>}<button className="button button-secondary print-button" onClick={printDocument}>⎙ <span>Print</span></button><button className="button button-primary" onClick={downloadPdf} disabled={busy}>{busy ? 'Preparing…' : <>↓ <span>{data.kind === 'receipt' ? 'Download receipt' : 'Download PDF'}</span></>}</button><button className="icon-button more-button" title="More sharing options" onClick={() => document.getElementById('share-menu')?.classList.toggle('open')}>···</button><div className="share-menu" id="share-menu"><button onClick={shareWhatsApp}>Share via WhatsApp</button><button onClick={emailDocument}>Prepare email</button><button disabled title="Secure publishing requires a backend service">Create secure document link <small>Backend required</small></button></div></div></div>
           <div className="preview-canvas">
-            <article id="document-preview" className={`document-preview template-${data.template.toLowerCase().replace(/[^a-z]+/g, '-')}${data.paper.includes('thermal') ? ' thermal-preview' : ''}`}>
+            <article id="document-preview" className="document-preview">
               <div className="doc-topline" />
-              <div className="doc-header">
-                {(data.businessName || data.logo || data.address || data.phone || data.email || data.website || data.taxId || data.registration || data.social) && <div className="doc-company">
-                  {data.logo && <img className="doc-logo" src={data.logo} alt="Business logo" />}
+              <div className={`doc-header${data.logo ? ' doc-header-logo-upper-right' : ''}`}>
+                <div className="doc-header-content">
+                  <div className="doc-title"><span>{data.kind === 'invoice' ? 'Sales Invoice' : data.receiptType}</span><em className={`status status-${(data.kind === 'invoice' ? data.status : paidStatus).toLowerCase().replace(' ', '-')}`}>{data.kind === 'invoice' ? data.status : paidStatus}</em></div>
+                  {(data.businessName || data.address || data.phone || data.email || data.website || data.taxId || data.registration || data.social) && <div className="doc-company">
                   <div>
                     {data.businessName && <h2>{data.businessName}</h2>}
                     {data.address && <p>{data.address}</p>}
@@ -403,20 +405,14 @@ function App() {
                     {data.registration && <p>Reg. no: {data.registration}</p>}
                     {data.social && <p>{data.social}</p>}
                   </div>
-                </div>}
-                <div className="doc-title"><span>{data.kind === 'invoice' ? 'INVOICE' : data.receiptType.toUpperCase()}</span><strong>{data.number}</strong><em className={`status status-${(data.kind === 'invoice' ? data.status : paidStatus).toLowerCase().replace(' ', '-')}`}>{data.kind === 'invoice' ? data.status : paidStatus}</em></div>
+                  </div>}
+                </div>
+                {data.logo && <img className="doc-logo doc-header-logo" src={data.logo} alt="Business logo" />}
               </div>
               <div className="doc-rule" />
               <div className="doc-meta">
-                {(data.customerName || data.customerAddress || data.customerEmail || data.customerPhone || data.customerTaxId) && <div>
-                  <small>{data.kind === 'invoice' ? 'BILL TO' : 'CUSTOMER'}</small>
-                  {data.customerName && <strong>{data.customerName}</strong>}
-                  {data.customerAddress && <span>{data.customerAddress}</span>}
-                  {data.customerEmail && <span>{data.customerEmail}</span>}
-                  {data.customerPhone && <span>{data.customerPhone}</span>}
-                  {data.customerTaxId && <span>Tax ID: {data.customerTaxId}</span>}
-                </div>}
                 <div className="meta-dates">
+                  <div><small>{data.kind === 'invoice' ? 'INVOICE NUMBER' : 'RECEIPT NUMBER'}</small><span>{data.number}</span></div>
                   <div><small>{data.kind === 'invoice' ? 'ISSUE DATE' : 'TRANSACTION DATE'}</small><span>{formatDate(data.issueDate)}{data.kind === 'receipt' && data.transactionTime ? ` · ${data.transactionTime}` : ''}</span></div>
                   {data.kind === 'invoice' && <div><small>DUE DATE</small><span>{formatDate(data.dueDate)}</span></div>}
                   <div><small>CURRENCY</small><span>{data.currency}</span></div>
@@ -424,30 +420,54 @@ function App() {
                   {data.reference && <div><small>PAYMENT REFERENCE</small><span>{data.reference}</span></div>}
                 </div>
               </div>
-              <table className="doc-items"><thead><tr><th>DESCRIPTION</th><th>QTY</th><th>UNIT PRICE</th><th>DISCOUNT</th><th>TAX</th><th className="align-right">AMOUNT</th></tr></thead><tbody>{data.items.filter(item => item.description || item.price || item.discount).map((item, i) => <tr key={i}><td>{item.description || 'Item'}</td><td>{item.quantity}</td><td>{money(item.price, data.currency)}</td><td>{money(item.discount, data.currency)}</td><td>{item.tax}%</td><td className="align-right">{money(Math.max(0, item.quantity * item.price - item.discount) * (1 + item.tax / 100), data.currency)}</td></tr>)}</tbody></table>
-              <div className="doc-summary-wrap">
-                <div className="doc-payment">
-                  {data.paymentMethod && <p><small>{data.kind === 'invoice' ? 'ACCEPTED PAYMENT METHODS' : 'PAYMENT METHOD'}</small><span>{data.paymentMethod}</span></p>}
-                  {data.bank && <p><small>BANK DETAILS</small><span>{data.bank}</span></p>}
-                  {data.mobileMoney && <p><small>MOBILE MONEY</small><span>{data.mobileMoney}</span></p>}
-                  {data.instructions && <p><small>PAYMENT INSTRUCTIONS</small><span>{data.instructions}</span></p>}
-                </div>
-                <div className="doc-summary">
-                  <div><span>Subtotal</span><b>{money(totals.subtotal, data.currency)}</b></div>
-                  {totals.itemDiscount > 0 && <div><span>Item discounts</span><b>−{money(totals.itemDiscount, data.currency)}</b></div>}
-                  {totals.discount > 0 && <div><span>Additional discount (pre-tax)</span><b>−{money(totals.discount, data.currency)}</b></div>}
-                  {totals.tax > 0 && <div><span>Tax</span><b>{money(totals.tax, data.currency)}</b></div>}
-                  {data.shipping > 0 && <div><span>Shipping / delivery</span><b>{money(data.shipping, data.currency)}</b></div>}
-                  {data.service > 0 && <div><span>Service charge</span><b>{money(data.service, data.currency)}</b></div>}
-                  <div className="grand-total"><span>Total</span><b>{money(totals.total, data.currency)}</b></div>
-                  {data.previouslyPaid > 0 && <div><span>Previous payments</span><b>{money(data.previouslyPaid, data.currency)}</b></div>}
-                  {numberInput(data.paid) > 0 && <div><span>{data.kind === 'receipt' && data.receiptType === 'Refund Receipt' ? 'Amount refunded' : data.kind === 'receipt' ? 'Amount received' : 'Amount paid'}</span><b>{money(data.paid, data.currency)}</b></div>}
-                  <div className="balance-row"><span>{data.kind === 'receipt' && data.receiptType === 'Refund Receipt' && totals.balance >= 0 ? 'Refund due' : balanceLabel}</span><b>{money(Math.abs(totals.balance), data.currency)}</b></div>
-                  {data.kind === 'receipt' && <div><span>Payment status</span><b>{paidStatus}</b></div>}
+              <div className="doc-layout">
+                <aside className="doc-sidebar">
+                  {(data.customerName || data.customerAddress || data.customerEmail || data.customerPhone || data.customerTaxId) && <div className="doc-customer">
+                    <small>{data.kind === 'invoice' ? 'BILL TO' : 'CUSTOMER'}</small>
+                    {data.customerName && <strong>{data.customerName}</strong>}
+                    {data.customerAddress && <span>{data.customerAddress}</span>}
+                    {data.customerEmail && <span>{data.customerEmail}</span>}
+                    {data.customerPhone && <span>{data.customerPhone}</span>}
+                    {data.customerTaxId && <span>Tax ID: {data.customerTaxId}</span>}
+                  </div>}
+                  {(data.paymentMethod || data.bank || data.mobileMoney || data.instructions) && <div className="doc-payment">
+                    {data.paymentMethod && <p><small>{data.kind === 'invoice' ? 'ACCEPTED PAYMENT METHOD' : 'PAYMENT METHOD'}</small><span>{data.paymentMethod}</span></p>}
+                    {data.bank && <p><small>BANK DETAILS</small><span>{data.bank}</span></p>}
+                    {data.mobileMoney && <p><small>MOBILE MONEY</small><span>{data.mobileMoney}</span></p>}
+                    {data.instructions && <p><small>PAYMENT INSTRUCTIONS</small><span>{data.instructions}</span></p>}
+                  </div>}
+                </aside>
+                <div className="doc-main">
+                  <table className="doc-items">
+                    <thead><tr><th>ITEMS</th><th>QTY</th><th className="align-right">SUBTOTAL</th></tr></thead>
+                    <tbody>{data.items.filter(item => item.description || item.price || item.discount).map((item, i) => <tr key={i}>
+                      <td><span className="doc-item-name">{item.description || 'Item'}</span><small className="doc-item-detail">{money(item.price, data.currency)} each{item.discount > 0 ? ` · Discount ${money(item.discount, data.currency)}` : ''}{item.tax > 0 ? ` · Tax ${item.tax}%` : ''}</small></td>
+                      <td>{item.quantity}</td>
+                      <td className="align-right">{money(Math.max(0, item.quantity * item.price - item.discount) * (1 + item.tax / 100), data.currency)}</td>
+                    </tr>)}</tbody>
+                  </table>
+                  <div className="doc-summary-wrap">
+                    <div className="doc-summary">
+                      <div><span>Subtotal</span><b>{money(totals.subtotal, data.currency)}</b></div>
+                      {totals.itemDiscount > 0 && <div><span>Item discounts</span><b>−{money(totals.itemDiscount, data.currency)}</b></div>}
+                      {totals.discount > 0 && <div><span>Additional discount (pre-tax)</span><b>−{money(totals.discount, data.currency)}</b></div>}
+                      {totals.tax > 0 && <div><span>Item tax / VAT</span><b>{money(totals.tax, data.currency)}</b></div>}
+                      {totals.vat > 0 && <div><span>VAT ({data.vatRate}%)</span><b>{money(totals.vat, data.currency)}</b></div>}
+                      {data.shipping > 0 && <div><span>Shipping / delivery</span><b>{money(data.shipping, data.currency)}</b></div>}
+                      {data.service > 0 && <div><span>Service charge</span><b>{money(data.service, data.currency)}</b></div>}
+                      <div className="grand-total"><span>Total</span><b>{money(totals.total, data.currency)}</b></div>
+                      {data.previouslyPaid > 0 && <div><span>Previous payments</span><b>{money(data.previouslyPaid, data.currency)}</b></div>}
+                      {numberInput(data.paid) > 0 && <div><span>{data.kind === 'receipt' && data.receiptType === 'Refund Receipt' ? 'Amount refunded' : data.kind === 'receipt' ? 'Amount received' : 'Amount paid'}</span><b>{money(data.paid, data.currency)}</b></div>}
+                      <div className="balance-row"><span>{data.kind === 'receipt' && data.receiptType === 'Refund Receipt' && totals.balance >= 0 ? 'Refund due' : balanceLabel}</span><b>{money(Math.abs(totals.balance), data.currency)}</b></div>
+                      {data.kind === 'receipt' && <div><span>Payment status</span><b>{paidStatus}</b></div>}
+                    </div>
+                  </div>
                 </div>
               </div>
               {(data.notes || data.thankYou || data.returnPolicy) && <div className="doc-notes">{data.notes && <p><small>{data.kind === 'invoice' ? 'NOTES & TERMS' : 'NOTES'}</small><span>{data.notes}</span></p>}{data.returnPolicy && <p><small>RETURN POLICY</small><span>{data.returnPolicy}</span></p>}{data.kind === 'receipt' && data.thankYou && <strong>{data.thankYou}</strong>}</div>}
-              {data.businessName && <footer className="doc-footer">Thank you for choosing {data.businessName}.</footer>}
+              {data.businessName && <footer className="doc-footer">
+                {data.businessName && <>Thank you for choosing {data.businessName}.</>}
+              </footer>}
             </article>
           </div>
           <div className="preview-footnote"><span>◈</span> This document is a preview. Review all details before sharing.</div>
@@ -498,10 +518,28 @@ function Field({ label, value, onChange, type = 'text', placeholder, optional, w
   label: string; value: string | number; onChange: (value: string) => void; type?: string
   placeholder?: string; optional?: boolean; wide?: boolean; min?: string; step?: string
 }) {
-  return <label className={`field ${wide ? 'field-wide' : ''}`}><span>{label}{optional && <i> · optional</i>}</span><input type={type} value={value} min={min} step={step} placeholder={placeholder} onChange={e => onChange(e.target.value)} /></label>
+  const [numberDraft, setNumberDraft] = useState(String(value))
+  const [focused, setFocused] = useState(false)
+  useEffect(() => {
+    if (type === 'number' && !focused) setNumberDraft(String(value))
+  }, [focused, type, value])
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (type !== 'number' || event.ctrlKey || event.metaKey || event.altKey || ['Backspace', 'Delete', 'Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Enter', 'Escape'].includes(event.key)) return
+    if (!/^\d$/.test(event.key) && !(event.key === '.' && step === 'any')) event.preventDefault()
+  }
+  const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const next = event.target.value
+    if (type === 'number') {
+      if (event.target.validity.badInput) return
+      if (next !== '' && !/^\d*\.?\d*$/.test(next)) return
+      setNumberDraft(next)
+    }
+    onChange(next)
+  }
+  return <label className={`field ${wide ? 'field-wide' : ''}`}><span>{label}{optional && <i> · optional</i>}</span><input type={type} value={type === 'number' ? numberDraft : value} min={min} step={step} placeholder={placeholder} onFocus={e => { if (type === 'number') { setFocused(true); if (Number(value) === 0) e.currentTarget.select() } }} onBlur={() => setFocused(false)} onKeyDown={handleKeyDown} onChange={handleChange} /></label>
 }
-function SelectField({ label, value, options, onChange, wide }: { label: string; value: string; options: (string | { value: string; label: string })[]; onChange: (value: string) => void; wide?: boolean }) {
-  return <label className={`field ${wide ? 'field-wide' : ''}`}><span>{label}</span><select value={value} onChange={e => onChange(e.target.value)}>{options.map(option => typeof option === 'string' ? <option key={option} value={option}>{option || 'Select a method'}</option> : <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+function SelectField({ label, value, options, onChange, wide, optional }: { label: string; value: string; options: (string | { value: string; label: string })[]; onChange: (value: string) => void; wide?: boolean; optional?: boolean }) {
+  return <label className={`field ${wide ? 'field-wide' : ''}`}><span>{label}{optional && <i> · optional</i>}</span><select value={value} onChange={e => onChange(e.target.value)}>{options.map(option => typeof option === 'string' ? <option key={option} value={option}>{option || 'Select a method'}</option> : <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
 }
 
 export default App
