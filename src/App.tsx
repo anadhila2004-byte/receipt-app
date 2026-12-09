@@ -518,25 +518,23 @@ function Field({ label, value, onChange, type = 'text', placeholder, optional, w
   label: string; value: string | number; onChange: (value: string) => void; type?: string
   placeholder?: string; optional?: boolean; wide?: boolean; min?: string; step?: string
 }) {
+  const numeric = type === 'number'
   const [numberDraft, setNumberDraft] = useState(String(value))
   const [focused, setFocused] = useState(false)
   useEffect(() => {
-    if (type === 'number' && !focused) setNumberDraft(String(value))
-  }, [focused, type, value])
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (type !== 'number' || event.ctrlKey || event.metaKey || event.altKey || ['Backspace', 'Delete', 'Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Enter', 'Escape'].includes(event.key)) return
-    if (!/^\d$/.test(event.key) && !(event.key === '.' && step === 'any')) event.preventDefault()
-  }
+    if (numeric && !focused) setNumberDraft(String(value))
+  }, [focused, numeric, value])
   const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const next = event.target.value
-    if (type === 'number') {
-      if (event.target.validity.badInput) return
+    let next = event.target.value
+    if (numeric) {
+      next = next.replace(/,/g, '.')
       if (next !== '' && !/^\d*\.?\d*$/.test(next)) return
+      next = next.replace(/^0+(?=\d)/, '')
       setNumberDraft(next)
     }
     onChange(next)
   }
-  return <label className={`field ${wide ? 'field-wide' : ''}`}><span>{label}{optional && <i> · optional</i>}</span><input type={type} value={type === 'number' ? numberDraft : value} min={min} step={step} placeholder={placeholder} onFocus={e => { if (type === 'number') { setFocused(true); if (Number(value) === 0) e.currentTarget.select() } }} onBlur={() => setFocused(false)} onKeyDown={handleKeyDown} onChange={handleChange} /></label>
+  return <label className={`field ${wide ? 'field-wide' : ''}`}><span>{label}{optional && <i> · optional</i>}</span><input type={numeric ? 'text' : type} inputMode={numeric ? (step === 'any' ? 'decimal' : 'numeric') : undefined} value={numeric ? numberDraft : value} min={numeric ? undefined : min} step={numeric ? undefined : step} placeholder={placeholder} onFocus={e => { if (numeric) { setFocused(true); if (Number(value) === 0) e.currentTarget.select() } }} onBlur={() => setFocused(false)} onChange={handleChange} /></label>
 }
 function SelectField({ label, value, options, onChange, wide, optional }: { label: string; value: string; options: (string | { value: string; label: string })[]; onChange: (value: string) => void; wide?: boolean; optional?: boolean }) {
   return <label className={`field ${wide ? 'field-wide' : ''}`}><span>{label}{optional && <i> · optional</i>}</span><select value={value} onChange={e => onChange(e.target.value)}>{options.map(option => typeof option === 'string' ? <option key={option} value={option}>{option || 'Select a method'}</option> : <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
