@@ -145,6 +145,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .status-paid { background: #e7f6ed; color: #21744c; }
 .status-sent { background: #edf3fa; color: #527297; }
 .status-partially-paid { background: #fff5e3; color: #a57522; }
+.status-proforma { background: #fff2df; color: #9c5700; }
 .doc-rule { height: 1px; margin: 25px 0 22px; background: #e9eded; }
 .doc-meta { margin-bottom: 26px; }
 .doc-meta small, .doc-payment small, .doc-notes small { display: block; color: #929b9d; font-size: 7px; font-weight: 750; letter-spacing: .8px; }
@@ -436,6 +437,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .status-paid { color: #000040; background: #e5eaf5; }
 .status-sent { color: #425778; background: #edf1f7; }
 .status-partially-paid { color: #a84600; background: #fff0df; }
+.status-proforma { color: #9c5700; background: #fff0dc; }
 .doc-notes > strong { color: #000040; }
 
 .home { background: #f3f5f9; }

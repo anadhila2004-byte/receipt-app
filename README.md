@@ -48,7 +48,7 @@ The build command runs the TypeScript project build before creating production a
 
 1. Select **Create an invoice**.
 2. Enter your business details and, optionally, upload a logo.
-3. Add the issued date, customer details, and one or more items or services.
+3. Set the invoice status (including **Proforma**), issued date, customer details, and one or more items or services.
 4. Enter any applicable item tax, VAT, discount, shipping, or service charge.
 5. Review the totals and live preview, then print or download the PDF.
 

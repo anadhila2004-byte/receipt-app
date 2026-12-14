@@ -324,7 +324,7 @@ function App() {
             <FormSection title={data.kind === 'invoice' ? 'Invoice details' : 'Receipt details'}>
               <div className="field-grid">
                 <Field label={data.kind === 'invoice' ? 'Invoice number' : 'Receipt number'} value={data.number} onChange={v => update('number', v)} />
-                {data.kind === 'invoice' ? <SelectField label="Status" value={data.status} options={['Draft', 'Sent', 'Partially Paid', 'Paid']} onChange={v => update('status', v)} /> :
+                {data.kind === 'invoice' ? <SelectField label="Status" value={data.status} options={['Proforma', 'Draft', 'Sent', 'Partially Paid', 'Paid']} onChange={v => update('status', v)} /> :
                   <SelectField label="Receipt type" value={data.receiptType} options={['Sales Receipt', 'Payment Receipt', 'Refund Receipt']} onChange={v => update('receiptType', v)} />}
                 <Field label={data.kind === 'invoice' ? 'Issued date' : 'Transaction date'} value={data.issueDate} type="date" onChange={v => update('issueDate', v)} />
                 {data.kind === 'receipt' && <Field label="Transaction time" value={data.transactionTime} type="time" onChange={v => update('transactionTime', v)} />}
