@@ -9,7 +9,7 @@ type Profile = {
   taxId: string; registration: string; social: string; logo: string
 }
 type DocumentData = Profile & {
-  kind: DocumentKind; number: string; issueDate: string; dueDate: string; currency: string
+  kind: DocumentKind; number: string; issueDate: string; currency: string
   status: string; customerName: string; customerAddress: string; customerPhone: string
   customerEmail: string; customerTaxId: string; items: Item[]; extraDiscount: number; vatRate: number
   shipping: number; service: number; paid: number; paymentMethod: string; bank: string
@@ -42,7 +42,7 @@ const today = localDate(new Date())
 const makeNumber = (kind: DocumentKind) => `${kind === 'invoice' ? 'INV' : 'REC'}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
 const emptyProfile: Profile = { businessName: '', address: '', phone: '', email: '', website: '', taxId: '', registration: '', social: '', logo: '' }
 const newData = (kind: DocumentKind, profile: Profile): DocumentData => ({
-  ...profile, kind, number: makeNumber(kind), issueDate: today, dueDate: today, currency: 'USD',
+  ...profile, kind, number: makeNumber(kind), issueDate: today, currency: 'USD',
   status: 'Draft', customerName: '', customerAddress: '', customerPhone: '', customerEmail: '',
   customerTaxId: '', items: [{ description: '', quantity: 1, price: 0, discount: 0, tax: 0 }],
   extraDiscount: 0, vatRate: 0, shipping: 0, service: 0, paid: 0, paymentMethod: '',
@@ -131,7 +131,6 @@ function App() {
       kind: 'receipt',
       number: makeNumber('receipt'),
       issueDate: today,
-      dueDate: today,
       status: 'Draft',
       receiptType: 'Payment Receipt',
       transactionTime: new Date().toTimeString().slice(0, 5),
@@ -327,8 +326,8 @@ function App() {
                 <Field label={data.kind === 'invoice' ? 'Invoice number' : 'Receipt number'} value={data.number} onChange={v => update('number', v)} />
                 {data.kind === 'invoice' ? <SelectField label="Status" value={data.status} options={['Draft', 'Sent', 'Partially Paid', 'Paid']} onChange={v => update('status', v)} /> :
                   <SelectField label="Receipt type" value={data.receiptType} options={['Sales Receipt', 'Payment Receipt', 'Refund Receipt']} onChange={v => update('receiptType', v)} />}
-                <Field label={data.kind === 'invoice' ? 'Issue date' : 'Transaction date'} value={data.issueDate} type="date" onChange={v => update('issueDate', v)} />
-                {data.kind === 'invoice' ? <Field label="Due date" value={data.dueDate} type="date" onChange={v => update('dueDate', v)} /> : <Field label="Transaction time" value={data.transactionTime} type="time" onChange={v => update('transactionTime', v)} />}
+                <Field label={data.kind === 'invoice' ? 'Issued date' : 'Transaction date'} value={data.issueDate} type="date" onChange={v => update('issueDate', v)} />
+                {data.kind === 'receipt' && <Field label="Transaction time" value={data.transactionTime} type="time" onChange={v => update('transactionTime', v)} />}
                 <SelectField label="Currency" value={data.currency} options={currencies.map(([code, name]) => ({ value: code, label: `${code} — ${name}` }))} onChange={v => update('currency', v)} wide />
                 <Field label="Payment reference" value={data.reference} onChange={v => update('reference', v)} placeholder="Transaction ID or reference" optional wide />
               </div>
@@ -391,7 +390,8 @@ function App() {
         <section className="preview-area">
           <div className="preview-toolbar"><div><p className="eyebrow">LIVE PREVIEW</p><span>Changes appear instantly</span></div><div className="preview-actions">{data.kind === 'invoice' && <button className="button button-secondary create-receipt-button" onClick={createReceiptFromInvoice}>Create receipt</button>}<button className="button button-secondary print-button" onClick={printDocument}>⎙ <span>Print</span></button><button className="button button-primary" onClick={downloadPdf} disabled={busy}>{busy ? 'Preparing…' : <>↓ <span>{data.kind === 'receipt' ? 'Download receipt' : 'Download PDF'}</span></>}</button><button className="icon-button more-button" title="More sharing options" onClick={() => document.getElementById('share-menu')?.classList.toggle('open')}>···</button><div className="share-menu" id="share-menu"><button onClick={shareWhatsApp}>Share via WhatsApp</button><button onClick={emailDocument}>Prepare email</button><button disabled title="Secure publishing requires a backend service">Create secure document link <small>Backend required</small></button></div></div></div>
           <div className="preview-canvas">
-            <article id="document-preview" className="document-preview">
+            <article id="document-preview" className={`document-preview${data.kind === 'receipt' ? ' receipt-preview' : ''}`}>
+              {data.kind === 'receipt' ? <ReceiptLayout data={data} /> : <>
               <div className="doc-topline" />
               <div className={`doc-header${data.logo ? ' doc-header-logo-upper-right' : ''}`}>
                 <div className="doc-header-content">
@@ -413,8 +413,7 @@ function App() {
               <div className="doc-meta">
                 <div className="meta-dates">
                   <div><small>{data.kind === 'invoice' ? 'INVOICE NUMBER' : 'RECEIPT NUMBER'}</small><span>{data.number}</span></div>
-                  <div><small>{data.kind === 'invoice' ? 'ISSUE DATE' : 'TRANSACTION DATE'}</small><span>{formatDate(data.issueDate)}{data.kind === 'receipt' && data.transactionTime ? ` · ${data.transactionTime}` : ''}</span></div>
-                  {data.kind === 'invoice' && <div><small>DUE DATE</small><span>{formatDate(data.dueDate)}</span></div>}
+                  <div><small>ISSUED DATE</small><span>{formatDate(data.issueDate)}</span></div>
                   <div><small>CURRENCY</small><span>{data.currency}</span></div>
                   {data.sourceInvoiceNumber && <div><small>INVOICE</small><span>{data.sourceInvoiceNumber}</span></div>}
                   {data.reference && <div><small>PAYMENT REFERENCE</small><span>{data.reference}</span></div>}
@@ -457,17 +456,17 @@ function App() {
                       {data.service > 0 && <div><span>Service charge</span><b>{money(data.service, data.currency)}</b></div>}
                       <div className="grand-total"><span>Total</span><b>{money(totals.total, data.currency)}</b></div>
                       {data.previouslyPaid > 0 && <div><span>Previous payments</span><b>{money(data.previouslyPaid, data.currency)}</b></div>}
-                      {numberInput(data.paid) > 0 && <div><span>{data.kind === 'receipt' && data.receiptType === 'Refund Receipt' ? 'Amount refunded' : data.kind === 'receipt' ? 'Amount received' : 'Amount paid'}</span><b>{money(data.paid, data.currency)}</b></div>}
-                      <div className="balance-row"><span>{data.kind === 'receipt' && data.receiptType === 'Refund Receipt' && totals.balance >= 0 ? 'Refund due' : balanceLabel}</span><b>{money(Math.abs(totals.balance), data.currency)}</b></div>
-                      {data.kind === 'receipt' && <div><span>Payment status</span><b>{paidStatus}</b></div>}
+                      {numberInput(data.paid) > 0 && <div><span>Amount paid</span><b>{money(data.paid, data.currency)}</b></div>}
+                      <div className="balance-row"><span>{balanceLabel}</span><b>{money(Math.abs(totals.balance), data.currency)}</b></div>
                     </div>
                   </div>
                 </div>
               </div>
-              {(data.notes || data.thankYou || data.returnPolicy) && <div className="doc-notes">{data.notes && <p><small>{data.kind === 'invoice' ? 'NOTES & TERMS' : 'NOTES'}</small><span>{data.notes}</span></p>}{data.returnPolicy && <p><small>RETURN POLICY</small><span>{data.returnPolicy}</span></p>}{data.kind === 'receipt' && data.thankYou && <strong>{data.thankYou}</strong>}</div>}
+              {data.notes && <div className="doc-notes"><p><small>NOTES &amp; TERMS</small><span>{data.notes}</span></p></div>}
               {data.businessName && <footer className="doc-footer">
                 {data.businessName && <>Thank you for choosing {data.businessName}.</>}
               </footer>}
+              </>}
             </article>
           </div>
           <div className="preview-footnote"><span>◈</span> This document is a preview. Review all details before sharing.</div>
@@ -487,16 +486,59 @@ function formatDate(value: string) {
 function validateDocument(data: DocumentData) {
   if (!data.businessName.trim()) return 'Add your business name before exporting or printing.'
   if (!data.number.trim()) return 'Add a document number before exporting or printing.'
-  if (!data.issueDate) return `Add a ${data.kind === 'invoice' ? 'issue' : 'transaction'} date before exporting or printing.`
+  if (!data.issueDate) return `${data.kind === 'invoice' ? 'Add the issued' : 'Add a transaction'} date before exporting or printing.`
   if (data.kind === 'invoice' && !data.customerName.trim()) return 'Add a customer name before exporting or printing this invoice.'
-  if (data.kind === 'invoice' && !data.dueDate) return 'Add a due date before exporting or printing this invoice.'
   if (data.kind === 'receipt' && numberInput(data.paid) <= 0) return 'Enter an amount received before exporting or printing this receipt.'
   if (data.kind === 'receipt' && !data.paymentMethod) return 'Choose a payment method before exporting or printing this receipt.'
   const describedItems = data.items.filter(item => item.description.trim())
   if (describedItems.length === 0) return 'Add at least one described item or service before exporting or printing.'
   if (describedItems.some(item => numberInput(item.quantity) <= 0)) return 'Each item must have a quantity greater than zero.'
-  if (data.kind === 'invoice' && data.issueDate && data.dueDate && data.dueDate < data.issueDate) return 'The due date cannot be earlier than the issue date.'
   return ''
+}
+
+function ReceiptLayout({ data }: { data: DocumentData }) {
+  const receiptAmount = numberInput(data.paid)
+  const lineItems = data.items.filter(item => item.description.trim())
+  const description = lineItems.map(item => item.description.trim()).join(', ')
+
+  return <>
+    <header className="receipt-heading">
+      {data.logo && <img className="receipt-logo" src={data.logo} alt="Business logo" />}
+      <div className="receipt-business">
+        <h2>{data.businessName || 'Business name'}</h2>
+        {[data.address, [data.phone, data.email].filter(Boolean).join(' · ')].filter(Boolean).map(line => <p key={line}>{line}</p>)}
+      </div>
+      <div className="receipt-number"><small>RECEIPT NO.</small><strong>{data.number}</strong></div>
+    </header>
+    <h3 className="receipt-title">{data.receiptType === 'Sales Receipt' ? 'Official Receipt' : data.receiptType}</h3>
+    <div className="receipt-date"><span>Date</span><strong>{formatDate(data.issueDate)}</strong></div>
+    <div className="receipt-entry">
+      <span>Received from</span>
+      <strong>{data.customerName || ' '}</strong>
+    </div>
+    {data.sourceInvoiceNumber && <div className="receipt-entry">
+      <span>Invoice no.</span>
+      <strong>{data.sourceInvoiceNumber}</strong>
+    </div>}
+    <div className="receipt-amount-row">
+      <span>{data.receiptType === 'Refund Receipt' ? 'The sum refunded' : 'The sum of'}</span>
+      <strong>{money(receiptAmount, data.currency)}</strong>
+    </div>
+    <div className="receipt-entry receipt-description">
+      <span>In respect of</span>
+      <strong>{description || ' '}</strong>
+    </div>
+    <div className="receipt-payment-row">
+      <span>Payment method</span>
+      <strong>{data.paymentMethod || ' '}</strong>
+      {data.reference && <span className="receipt-reference">Reference: {data.reference}</span>}
+    </div>
+    {data.notes && <div className="receipt-notes"><span>Notes</span><p>{data.notes}</p></div>}
+    <div className="receipt-bottom">
+      <div className="receipt-signature"><span>Signature</span></div>
+    </div>
+    {data.thankYou && <footer className="receipt-thanks">{data.thankYou}</footer>}
+  </>
 }
 
 function Home({ onStart }: { onStart: (kind: DocumentKind) => void }) {

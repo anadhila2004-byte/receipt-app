@@ -48,7 +48,7 @@ The build command runs the TypeScript project build before creating production a
 
 1. Select **Create an invoice**.
 2. Enter your business details and, optionally, upload a logo.
-3. Add invoice dates, customer details, and one or more items or services.
+3. Add the issued date, customer details, and one or more items or services.
 4. Enter any applicable item tax, VAT, discount, shipping, or service charge.
 5. Review the totals and live preview, then print or download the PDF.
 
@@ -68,11 +68,10 @@ Numeric fields accept non-negative numbers. Decimal values are supported where a
 
 Before printing or downloading, DocGen checks that:
 
-- The business name, document number, and issue or transaction date are present.
-- Invoices have a customer name and due date.
+- The business name, document number, and issued or transaction date are present.
+- Invoices have a customer name.
 - Receipts have an amount received and a payment method.
 - At least one item has a description, and described items have a quantity greater than zero.
-- An invoice due date is not earlier than its issue date.
 
 ## Data, privacy, and sharing
 
